@@ -2832,6 +2832,7 @@ function renderPage() {
                         ${(noSaleLoc || isIngredient)
                             ? `<span class="btn-sale" style="opacity:0.35;cursor:not-allowed;background:var(--surface-2);color:var(--text-3)" title="${isIngredient?'Solo insumo: no admite venta directa':'Almacén central no permite venta directa'}">💰 Vender</span>`
                             : `<button class="btn-sale btn-quick-sale" data-id="${product.id}">💰 Vender</button>`}
+                        ${ROLES[currentRole].canViewCost ? `<button class="btn-icon btn-cost-history" data-id="${product.id}" title="Historial de costos">📈</button>` : ''}
                         <button class="btn-icon btn-edit-product" data-id="${product.id}" title="Editar">✏️</button>
                         <button class="btn-icon danger btn-delete-product" data-id="${product.id}" title="Eliminar">🗑️</button>
                     </div>
@@ -2839,6 +2840,9 @@ function renderPage() {
             </tr>`;
     });
 
+    document.querySelectorAll('.btn-cost-history').forEach(btn => {
+        btn.addEventListener('click', () => openCostHistory(parseInt(btn.dataset.id)));
+    });
     document.querySelectorAll('.btn-edit-product').forEach(btn => {
         btn.addEventListener('click', () => editProduct(parseInt(btn.dataset.id)));
         if (!ROLES[currentRole].canCreateProduct) btn.style.display='none';
@@ -3153,6 +3157,65 @@ async function saveProduct(event) {
         showToast(costPending ? 'Producto creado. La admin debe completar el precio de compra.' : 'El producto fue añadido al inventario.', 'success', costPending ? '⚠️ Costo pendiente' : 'Producto creado');
     }
     stampLastModified(); closeProductModal(true); loadProducts(); loadDashboard();
+}
+
+async function openCostHistory(productId) {
+    if (!ROLES[currentRole]?.canViewCost) {
+        await appAlert('No tienes permisos para consultar el historial de costos.', 'warning', 'Acceso restringido');
+        return;
+    }
+    const product = await getRecordById('products', productId);
+    if (!product) return;
+    const records = (await getAllRecords('costHistory'))
+        .filter(item => Number(item.productId) === Number(productId))
+        .sort((a, b) => Number(a.date || 0) - Number(b.date || 0));
+    const money = value => value == null || value === '' ? '—' : roundMoney(Number(value) || 0).toFixed(2) + ' CUP';
+    const dateLabel = value => value ? new Date(value).toLocaleString('es-CU') : '—';
+    const rows = records.length ? records.slice().reverse().map(item => {
+        const previous = item.previousCostPrice;
+        const next = item.newCostPrice ?? item.costPrice;
+        const delta = previous == null ? 'Costo inicial' : (Number(next) - Number(previous));
+        const deltaLabel = typeof delta === 'number'
+            ? (delta > 0 ? '+' : '') + roundMoney(delta).toFixed(2) + ' CUP'
+            : delta;
+        const deltaColor = typeof delta === 'number' ? (delta > 0 ? '#B45309' : delta < 0 ? '#047857' : '#64748B') : '#64748B';
+        return `<tr>
+            <td style="white-space:nowrap">${dateLabel(item.date)}</td>
+            <td>${item.sourceLabel || (item.isMigrated ? 'Registro histórico importado' : 'Cambio de costo')}</td>
+            <td>${previous == null ? '—' : money(previous)}</td>
+            <td style="font-weight:700">${money(next)}</td>
+            <td style="font-weight:700;color:${deltaColor}">${deltaLabel}</td>
+            <td>${item.exchangeRateSnapshot ?? item.exchangeRate ?? '—'}</td>
+        </tr>`;
+    }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--text-3);padding:24px">Todavía no hay variaciones de costo registradas.</td></tr>';
+    const values = records.map(item => Number(item.newCostPrice ?? item.costPrice)).filter(value => Number.isFinite(value) && value > 0);
+    const first = values.length ? values[0] : null;
+    const latest = values.length ? values[values.length - 1] : null;
+    const change = first != null && latest != null ? roundMoney(latest - first) : null;
+    const modal = document.createElement('div');
+    modal.id = 'costHistoryOverlay';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,33,73,.58);backdrop-filter:blur(5px);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
+    modal.innerHTML = `<section style="background:#fff;border-radius:16px;width:min(100%,980px);max-height:88vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)">
+        <header style="padding:22px 24px;border-bottom:1px solid var(--border-2);display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+            <div><div style="font-size:18px;font-weight:800;color:var(--text-1)">Historial de costos</div>
+            <div style="font-size:13px;color:var(--text-3);margin-top:4px">${[product.brand, product.color].filter(Boolean).join(' — ')} · ${product.unit || 'und'}</div></div>
+            <button type="button" id="closeCostHistory" class="btn-icon" aria-label="Cerrar">✕</button>
+        </header>
+        <div style="padding:20px 24px">
+            <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px">
+                <div class="exchange-card" style="flex:1;min-width:150px"><div class="stat-label">Registros</div><div class="stat-value" style="font-size:22px">${records.length}</div></div>
+                <div class="exchange-card" style="flex:1;min-width:150px"><div class="stat-label">Costo inicial registrado</div><div style="font-size:19px;font-weight:800">${first == null ? '—' : money(first)}</div></div>
+                <div class="exchange-card" style="flex:1;min-width:150px"><div class="stat-label">Costo más reciente</div><div style="font-size:19px;font-weight:800">${latest == null ? '—' : money(latest)}</div></div>
+                <div class="exchange-card" style="flex:1;min-width:150px"><div class="stat-label">Variación acumulada</div><div style="font-size:19px;font-weight:800;color:${change == null ? 'var(--text-1)' : change > 0 ? '#B45309' : change < 0 ? '#047857' : 'var(--text-1)'}">${change == null ? '—' : (change > 0 ? '+' : '') + change.toFixed(2) + ' CUP'}</div></div>
+            </div>
+            <div class="table-container"><table style="min-width:760px"><thead><tr><th>Fecha</th><th>Origen</th><th>Costo anterior</th><th>Costo nuevo</th><th>Variación</th><th>Tasa USD/CUP registrada</th></tr></thead><tbody>${rows}</tbody></table></div>
+            <p style="font-size:11.5px;color:var(--text-3);margin-top:12px">Los importes y la tasa corresponden al momento de cada registro. Los datos históricos no se recalculan con la tasa actual.</p>
+        </div>
+    </section>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelector('#closeCostHistory').addEventListener('click', close);
+    modal.addEventListener('click', event => { if (event.target === modal) close(); });
 }
 
 async function editProduct(id) {
@@ -3917,20 +3980,8 @@ async function saveMovement(event) {
             exchangeRateUsed: type === 'Salida' ? getExchangeRate() : null
         });
 
-        if (type === 'Entrada') {
-            const margin    = roundMoney((mov.product.salePrice || mov.product.price) - mov.frozenCost);
-            const marginPct = mov.frozenCost > 0 ? roundMoney((margin / mov.frozenCost) * 100) : 0;
-            await addRecord('costHistory', {
-                productId:    mov.productId,
-                costPrice:    mov.frozenCost,
-                salePrice:    roundMoney(mov.product.salePrice || mov.product.price),
-                margin, marginPct,
-                exchangeRate: getExchangeRate(),
-                date:         sharedDate,
-                movementId:   movId,
-                isMigrated:   false
-            });
-        }
+        // Una entrada de existencias no implica por sí sola un cambio de costo.
+        // El historial se registra cuando el costo del producto cambia realmente.
     }
 
     stampLastModified();
