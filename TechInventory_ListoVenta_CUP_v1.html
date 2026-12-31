@@ -1689,7 +1689,7 @@
                             <option value="ingredient">Solo insumo</option>
                             <option value="ready">Solo listo para venta</option>
                             <option value="both">Ambos</option>
-                            <option value="unclassified">Pendiente de clasificar (registro antiguo)</option>
+                            <option value="unclassified" disabled>Pendiente de clasificar (registro antiguo)</option>
                         </select>
                         <p style="font-size:11px;color:var(--text-3);margin-top:4px">Define si puede usarse en elaboraciones, venderse directamente o ambas cosas.</p>
                     </div>
@@ -3034,6 +3034,13 @@ async function saveProduct(event) {
        originalDateAdded = (originalProduct && originalProduct.dateAdded)
         ? originalProduct.dateAdded
         : Date.now();
+        if (originalProduct && (originalProduct.unit || 'und') !== unit) {
+            const relatedMovements = await getAllRecords('movements');
+            if (relatedMovements.some(m => (m.items || [{productId:m.productId}]).some(item => item.productId === originalProduct.id))) {
+                await appAlert('No se puede cambiar la unidad porque este producto ya tiene movimientos registrados. Crear un producto nuevo con la unidad correcta evita alterar el significado del historial.','warning','Unidad protegida por historial');
+                return;
+            }
+        }
         // Al editar, preservar costPending si existía y el admin no completó el costo
         if (originalProduct?.costPending && role.canViewCost && price > 0) {
             costPending = false; // admin completó el costo — quitar bandera
@@ -3082,7 +3089,7 @@ async function saveProduct(event) {
         if (quantity > 0) {
             const movId = await addRecord('movements', {
                 type: 'Entrada',
-                items: [{ productId: newId, quantity, salePrice: roundMoney(salePrice), costPrice: roundMoney(price), location }],
+                items: [{ productId: newId, quantity, unit, salePrice: roundMoney(salePrice), costPrice: roundMoney(price), location }],
                 sourceLocation: location,
                 notes: costPending ? 'Entrada inicial — costo pendiente de completar' : 'Entrada inicial — producto creado',
                 date: Date.now(),
@@ -3327,6 +3334,7 @@ async function confirmMultiSale() {
             items.push({
                 productId,
                 quantity:  qty,
+                unit: product.unit || 'und',
                 salePrice: roundMoney(product.salePrice || product.price || 0),
                 costPrice: roundMoney(product.price || 0),
                 location:  product.location
@@ -3445,7 +3453,7 @@ async function saveQuickSale(event) {
     const frozenSalePrice=roundMoney(product.salePrice||product.price);
     product.quantity=normalizeQuantity(product.quantity-quantity);
     await updateRecord('products',product);
-    await addRecord('movements',{ type:'Salida', items:[{productId,quantity,salePrice:frozenSalePrice,costPrice:frozenCostPrice,location:product.location}], sourceLocation:product.location, notes:notes||'Venta rápida', date:Date.now(), undone:false, registeredBy:currentUser||'Admin', exchangeRateUsed:getExchangeRate() });
+    await addRecord('movements',{ type:'Salida', items:[{productId,quantity,unit:product.unit||'und',salePrice:frozenSalePrice,costPrice:frozenCostPrice,location:product.location}], sourceLocation:product.location, notes:notes||'Venta rápida', date:Date.now(), undone:false, registeredBy:currentUser||'Admin', exchangeRateUsed:getExchangeRate() });
     stampLastModified();
     showToast('La venta fue registrada correctamente.','success','💰 Venta completada');
     closeQuickSaleModal(); loadMovements(); loadProducts(); loadDashboard();
@@ -3816,6 +3824,7 @@ async function saveMovement(event) {
                 newProdsToCreate.push({
                     tempId,
                     data: {brand:product.brand, color:product.color, category:product.category,
+                           productType:product.productType||'unclassified', unit:product.unit||'und', quantityPrecision:product.quantityPrecision??0,
                            quantity, price:product.price, salePrice:product.salePrice,
                            location:newLocation, minStock:product.minStock, dateAdded:product.dateAdded}
                 });
