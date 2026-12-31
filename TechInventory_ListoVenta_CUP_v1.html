@@ -5159,14 +5159,17 @@ async function exportBackupJSON() {
     const costHistory=await getAllRecords('costHistory');
     const categories=await getAllRecords('categories');
     const locations=await getAllRecords('locations');
+    const recipes=await getAllRecords('recipes');
+    const recipeCategories=await getAllRecords('recipeCategories');
     const backup={
-        version:1, backupVersion:6,
+        version:1, backupVersion:7,
         baseCurrency:'CUP', // los montos de productos/movimientos están denominados en CUP — no mezclar con un respaldo de la versión USD
         exportedAt:new Date().toISOString(),
         exchangeRate:getExchangeRate(),
         products, movements,
         costHistory,
-        categories, locations
+        categories, locations,
+        recipes, recipeCategories
     };
     const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=`TechInventory_backup_${new Date().toISOString().split('T')[0]}.json`; a.click(); URL.revokeObjectURL(url);
@@ -5219,6 +5222,8 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
     const currentCostHist = await getAllRecords('costHistory');
     const currentCategories = await getAllRecords('categories');
     const currentLocations  = await getAllRecords('locations');
+    const currentRecipes = await getAllRecords('recipes');
+    const currentRecipeCategories = await getAllRecords('recipeCategories');
 
     // Calcular nuevos movimientos PRIMERO — se usa tanto en semanticDupes como en el merge
     const currentMovIds = new Set(currentMovements.map(m => m.id));
@@ -5252,6 +5257,7 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
         products:currentProducts, movements:currentMovements,
         costHistory:currentCostHist,
         categories:currentCategories, locations:currentLocations,
+        recipes:currentRecipes, recipeCategories:currentRecipeCategories,
         note:'Backup de seguridad automático antes de fusión'
     };
     const safeBlob=new Blob([JSON.stringify(safetyBackup,null,2)],{type:'application/json'}); const safeUrl=URL.createObjectURL(safeBlob); const safeA=document.createElement('a'); safeA.href=safeUrl; safeA.download=`TechInventory_ANTES_fusion_${new Date().toISOString().split('T')[0]}.json`; safeA.click(); URL.revokeObjectURL(safeUrl);
@@ -5294,8 +5300,20 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
     const mergedCategories  = [...currentCategories, ...backupCategories.filter(c=>!currentCatIds.has(c.id))];
     const mergedLocations   = [...currentLocations,  ...backupLocations.filter(l=>!currentLocIds.has(l.id))];
 
+    // Sprint 3: fusionar fichas y categorías sin duplicar IDs ni nombres de categoría.
+    const backupRecipes = backup.recipes || [];
+    const currentRecipeIds = new Set(currentRecipes.map(r=>r.id));
+    const mergedRecipes = [...currentRecipes, ...backupRecipes.filter(r=>!currentRecipeIds.has(r.id))];
+    const backupRecipeCategories = backup.recipeCategories || [];
+    const knownRecipeCategoryNames = new Set(currentRecipeCategories.map(c=>String(c.name||'').trim().toLocaleLowerCase()));
+    const mergedRecipeCategories = [...currentRecipeCategories, ...backupRecipeCategories.filter(c=>{
+        const key=String(c.name||'').trim().toLocaleLowerCase();
+        if(!key || knownRecipeCategoryNames.has(key)) return false;
+        knownRecipeCategoryNames.add(key); return true;
+    })];
+
     // Limpiar y reescribir todos los stores
-    const storeNames = ['products','movements','costHistory','categories','locations'];
+    const storeNames = ['products','movements','costHistory','categories','locations','recipes','recipeCategories'];
     const txW = db.transaction(storeNames,'readwrite');
     await Promise.all(storeNames.map(s=>new Promise(r=>{txW.objectStore(s).clear().onsuccess=r;})));
     for (const p of mergedProducts)  await addRecord('products',p);
@@ -5303,7 +5321,13 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
     for (const h of mergedCostHist)  await addRecord('costHistory',h);
     for (const c of mergedCategories) await addRecord('categories',c);
     for (const l of mergedLocations)  await addRecord('locations',l);
+    for (const recipe of mergedRecipes) await addRecord('recipes',recipe);
+    for (const category of mergedRecipeCategories) await addRecord('recipeCategories',category);
 
+    if (hasRecipesInBackup) {
+        for (const recipe of backup.recipes) await addRecord('recipes',recipe);
+        for (const category of backup.recipeCategories) await addRecord('recipeCategories',category);
+    }
     if (backup.exchangeRate) await saveExchangeRateToStore('USD', backup.exchangeRate);
     stampLastModified();
     const summary = [`✅ FUSIÓN COMPLETADA`,``,`Backup de seguridad descargado automáticamente.`,``,`Resultado:`,`  Productos:   ${mergedProducts.length} (${backup.products.filter(bp=>!currentProducts.find(p=>p.id===bp.id)).length} agregados)`,`  Movimientos: ${mergedMovements.length} (${newMovsToAdd.length} agregados)`,``,`Todos los datos han sido conservados.`].join('\n');
@@ -5319,8 +5343,10 @@ async function replaceWithBackup(backup) {
     // realmente los trae. Un backup v4 no los tiene: si los limpiáramos igual, el catálogo
     // de categorías/locaciones quedaría vacío sin forma de recuperarlo — se preserva intacto.
     const hasCatalogInBackup = Array.isArray(backup.categories) && Array.isArray(backup.locations);
+    const hasRecipesInBackup = Array.isArray(backup.recipes) && Array.isArray(backup.recipeCategories);
     const storeNames = ['products','movements','costHistory'];
     if (hasCatalogInBackup) storeNames.push('categories','locations');
+    if (hasRecipesInBackup) storeNames.push('recipes','recipeCategories');
 
     const txW = db.transaction(storeNames,'readwrite');
     await Promise.all(storeNames.map(s=>new Promise(r=>{txW.objectStore(s).clear().onsuccess=r;})));
@@ -5337,7 +5363,10 @@ async function replaceWithBackup(backup) {
     const catalogNote = hasCatalogInBackup
         ? ` · Categorías: ${backup.categories.length} · Locaciones: ${backup.locations.length}`
         : ' · Catálogo de categorías/locaciones: sin cambios (backup anterior a v5)';
-    await appAlert(`Productos: ${backup.products.length} · Movimientos: ${backup.movements.length}${catalogNote}`,'success','✅ Datos restaurados');
+    const recipeNote = hasRecipesInBackup
+        ? ` · Fichas técnicas: ${backup.recipes.length}`
+        : ' · Fichas técnicas locales conservadas (backup anterior a Sprint 3)';
+    await appAlert(`Productos: ${backup.products.length} · Movimientos: ${backup.movements.length}${catalogNote}${recipeNote}`,'success','✅ Datos restaurados');
     await loadAllData();
     await refreshAccessibleLocations();
     await refreshCatalogSelects();
