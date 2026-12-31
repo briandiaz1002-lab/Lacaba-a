@@ -3244,7 +3244,7 @@ async function deleteRecipe(recipeId) {
 }
 
 
-function closeProductModal(force=false) {
+async function closeProductModal(force=false) {
     if (!force) {
         const brand = document.getElementById('productBrand').value;
         const color = document.getElementById('productColor').value;
