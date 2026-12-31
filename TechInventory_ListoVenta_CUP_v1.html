@@ -3142,7 +3142,8 @@ function addRecipeIngredientRow(item={}) {
     const row=document.createElement('div');
     row.className='recipe-ingredient-row';
     row.style.cssText='display:grid;grid-template-columns:minmax(180px,2fr) minmax(85px,1fr) minmax(100px,1fr) auto;gap:8px;align-items:end;padding:10px;border:1px solid var(--border-2);border-radius:10px';
-    row.innerHTML='<div style="min-width:0"><label class="form-label">Insumo</label><select class="form-input form-select recipe-ingredient-product" required><option value="">Seleccionar insumo…</option>'+recipeIngredientProductOptions(item.productId||'')+'</select></div><div><label class="form-label">Cantidad</label><input class="form-input recipe-ingredient-quantity" type="number" min="0.000001" step="any" required value="'+(item.quantity??1)+'"></div><div><label class="form-label">Unidad</label><select class="form-input form-select recipe-ingredient-unit" required></select></div><button type="button" class="btn-icon" title="Quitar ingrediente" aria-label="Quitar ingrediente">✕</button>';
+    const safeInitialQuantity=Number.isFinite(Number(item.quantity))&&Number(item.quantity)>0?Number(item.quantity):1;
+    row.innerHTML='<div style="min-width:0"><label class="form-label">Insumo</label><select class="form-input form-select recipe-ingredient-product" required><option value="">Seleccionar insumo…</option>'+recipeIngredientProductOptions(item.productId||'')+'</select></div><div><label class="form-label">Cantidad</label><input class="form-input recipe-ingredient-quantity" type="number" min="0.000001" step="any" required value="'+safeInitialQuantity+'"></div><div><label class="form-label">Unidad</label><select class="form-input form-select recipe-ingredient-unit" required></select></div><button type="button" class="btn-icon" title="Quitar ingrediente" aria-label="Quitar ingrediente">✕</button>';
     const productSelect=row.querySelector('.recipe-ingredient-product');
     const unitSelect=row.querySelector('.recipe-ingredient-unit');
     const syncUnits=()=>{
@@ -3354,8 +3355,14 @@ async function saveProduct(event) {
        originalDateAdded = (originalProduct && originalProduct.dateAdded)
         ? originalProduct.dateAdded
         : Date.now();
+        const linkedRecipes = await getAllRecords('recipes');
+        const productIsUsedInRecipe = linkedRecipes.some(recipe=>(recipe.ingredients||[]).some(item=>Number(item.productId)===Number(originalProduct?.id)));
+        if(productIsUsedInRecipe && !['ingredient','both'].includes(productType)){
+            await appAlert('No se puede cambiar este producto a «solo listo para venta» porque está utilizado como ingrediente en una o más fichas técnicas. Sustitúyelo primero en esas recetas.','warning','Producto utilizado en recetas');
+            return;
+        }
         if (originalProduct && (originalProduct.unit || 'und') !== unit) {
-            const relatedRecipes = await getAllRecords('recipes');
+            const relatedRecipes = linkedRecipes;
             if(relatedRecipes.some(recipe=>(recipe.ingredients||[]).some(item=>Number(item.productId)===Number(originalProduct.id)))){
                 await appAlert('No se puede cambiar la unidad: este producto ya está utilizado en una ficha técnica. Edita primero las fichas relacionadas o crea un producto nuevo con la unidad correcta.','warning','Unidad protegida por fichas técnicas');
                 return;
