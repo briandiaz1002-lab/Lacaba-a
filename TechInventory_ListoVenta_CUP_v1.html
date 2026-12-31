@@ -1219,7 +1219,15 @@
         }
 
         /* ========== FIN: RESPONSIVE MÓVIL ========== */
-    </style>
+    
+/* Sprint 3: ficha técnica adaptable a pantallas pequeñas */
+@media (max-width: 640px) {
+    .recipe-ingredient-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) !important; }
+    .recipe-ingredient-row > div:first-child { grid-column: 1 / -1; }
+    #recipes .page-header { align-items:flex-start; flex-wrap:wrap; }
+    #recipes .card { min-width:0; }
+}
+</style>
 </head>
 <body>
 
@@ -5425,6 +5433,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
     document.getElementById('recipeForm').addEventListener('submit',saveRecipe);
     document.getElementById('recipeSearch').addEventListener('input', debounce(renderRecipesList, 180));
     document.getElementById('recipeCategoryFilter').addEventListener('change', renderRecipesList);
+    document.getElementById('recipeYield').addEventListener('input', updateRecipeCostPreview);
+    document.getElementById('recipeYieldUnit').addEventListener('change', updateRecipeCostPreview);
     document.getElementById('btnCancelProduct').addEventListener('click',closeProductModal);
 
     document.getElementById('btnNewMovement').addEventListener('click',openMovementModal);
