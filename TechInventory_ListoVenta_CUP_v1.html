@@ -3112,6 +3112,7 @@ async function renderRecipesList() {
 }
 
 async function openRecipeModal(recipeId=null) {
+    if(!ROLES[currentRole]?.canViewCost){await appAlert('No tienes permisos para consultar o modificar fichas técnicas.','warning','Acceso restringido');return;}
     const form=document.getElementById('recipeForm');
     form.reset();
     document.getElementById('recipeId').value='';
@@ -3148,6 +3149,9 @@ function addRecipeIngredientRow(item={}) {
         const product=recipeProductsCache.find(p=>p.id===Number(productSelect.value));
         const group=UNIT_DEFINITIONS[product?.unit||'und']?.group;
         unitSelect.innerHTML=group?recipeUnitOptions(group,item.unit||product.unit):'<option value="">—</option>';
+        const quantityInput=row.querySelector('.recipe-ingredient-quantity');
+        quantityInput.step=(group==='count'||group==='portion')?'1':'any';
+        quantityInput.min=(group==='count'||group==='portion')?'1':'0.000001';
         updateRecipeCostPreview();
     };
     productSelect.addEventListener('change',()=>{item.unit='';syncUnits();});
@@ -3169,6 +3173,9 @@ function collectRecipeIngredients() {
 
 function updateRecipeCostPreview() {
     const yieldQty=Number(document.getElementById('recipeYield')?.value)||1;
+    const yieldUnit=document.getElementById('recipeYieldUnit')?.value||'porciones';
+    const yieldInput=document.getElementById('recipeYield');
+    if(yieldInput){yieldInput.step=['und','porciones'].includes(yieldUnit)?'1':'any';yieldInput.min=['und','porciones'].includes(yieldUnit)?'1':'0.000001';}
     const items=collectRecipeIngredients();
     let total=0,pending=[],count=0;
     items.forEach(item=>{
@@ -3191,9 +3198,11 @@ async function saveRecipe(event) {
     const yieldQuantity=Number(document.getElementById('recipeYield').value);
     const yieldUnit=document.getElementById('recipeYieldUnit').value;
     const ingredients=collectRecipeIngredients();
-    if(!name||!category||!(yieldQuantity>0)||!ingredients.length||ingredients.some(i=>!i.productId||!(i.quantity>0)||!i.unit)){
+    if(!ROLES[currentRole]?.canViewCost){await appAlert('No tienes permisos para modificar fichas técnicas.','warning','Acceso restringido');return;}
+    if(!name||!category||!Number.isFinite(yieldQuantity)||!(yieldQuantity>0)||!['und','porciones'].includes(yieldUnit)&&!UNIT_DEFINITIONS[yieldUnit]||!ingredients.length||ingredients.some(i=>!i.productId||!Number.isFinite(i.quantity)||!(i.quantity>0)||!i.unit)){
         await appAlert('Completa nombre, categoría, rendimiento y todos los ingredientes.','warning','Ficha incompleta');return;
     }
+    if(['und','porciones'].includes(yieldUnit)&&!Number.isInteger(yieldQuantity)){await appAlert('El rendimiento en unidades o porciones debe ser un número entero.','warning','Rendimiento no válido');return;}
     const products=await getAllRecords('products');
     const productMap=Object.fromEntries(products.map(p=>[p.id,p]));
     for(const item of ingredients){
@@ -3206,6 +3215,9 @@ async function saveRecipe(event) {
         }
         if(convertUnitQuantity(item.quantity,item.unit,product.unit||'und')===null){
             await appAlert('La unidad de un ingrediente no es compatible con su unidad de inventario.','warning','Conversión incompatible');return;
+        }
+        if(['count','portion'].includes(UNIT_DEFINITIONS[item.unit]?.group)&&!Number.isInteger(item.quantity)){
+            await appAlert('Las cantidades expresadas en unidades o porciones deben ser enteras.','warning','Cantidad no válida');return;
         }
     }
     const recipeId=document.getElementById('recipeId').value;
@@ -3222,6 +3234,7 @@ async function saveRecipe(event) {
 }
 
 async function deleteRecipe(recipeId) {
+    if(!ROLES[currentRole]?.canViewCost){await appAlert('No tienes permisos para eliminar fichas técnicas.','warning','Acceso restringido');return;}
     const recipe=await getRecordById('recipes',recipeId);
     if(!recipe)return;
     if(!await appConfirm('¿Eliminar la ficha técnica "'+escHtml(recipe.name)+'"? Esta acción no modifica el inventario.','warning','Eliminar ficha técnica','Eliminar','Cancelar'))return;
@@ -3342,6 +3355,11 @@ async function saveProduct(event) {
         ? originalProduct.dateAdded
         : Date.now();
         if (originalProduct && (originalProduct.unit || 'und') !== unit) {
+            const relatedRecipes = await getAllRecords('recipes');
+            if(relatedRecipes.some(recipe=>(recipe.ingredients||[]).some(item=>Number(item.productId)===Number(originalProduct.id)))){
+                await appAlert('No se puede cambiar la unidad: este producto ya está utilizado en una ficha técnica. Edita primero las fichas relacionadas o crea un producto nuevo con la unidad correcta.','warning','Unidad protegida por fichas técnicas');
+                return;
+            }
             const relatedMovements = await getAllRecords('movements');
             if (relatedMovements.some(m => (m.items || [{productId:m.productId}]).some(item => item.productId === originalProduct.id))) {
                 await appAlert('No se puede cambiar la unidad porque este producto ya tiene movimientos registrados. Crear un producto nuevo con la unidad correcta evita alterar el significado del historial.','warning','Unidad protegida por historial');
@@ -3520,6 +3538,12 @@ async function deleteProduct(id) {
     if (await appConfirm('El historial conservará el nombre del producto.','warning','🗑️ Eliminar producto','Eliminar','Cancelar','danger')) {
         const product = await getRecordById('products', id);
         if (product) {
+            const relatedRecipes=await getAllRecords('recipes');
+            const recipeReferences=relatedRecipes.filter(recipe=>(recipe.ingredients||[]).some(item=>Number(item.productId)===Number(id)));
+            if(recipeReferences.length){
+                await appAlert('No se puede eliminar este producto porque está utilizado en '+recipeReferences.length+' ficha(s) técnica(s). Sustituye el ingrediente en esas fichas antes de eliminarlo.','warning','Producto utilizado en recetas');
+                return;
+            }
             const movements = await getAllRecords('movements');
             for (const movement of movements) {
                 let changed=false;
