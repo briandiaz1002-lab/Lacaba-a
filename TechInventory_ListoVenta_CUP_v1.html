@@ -1290,6 +1290,10 @@
                 <span class="nav-icon">📦</span>
                 <span class="sidebar-label">Productos</span>
             </a>
+            <a href="#" class="sidebar-link" data-section="recipes" data-tooltip="Fichas técnicas">
+                <span class="nav-icon">🍽️</span>
+                <span class="sidebar-label">Fichas técnicas</span>
+            </a>
             <a href="#" class="sidebar-link" data-section="movements" data-tooltip="Movimientos">
                 <span class="nav-icon">🔄</span>
                 <span class="sidebar-label">Movimientos</span>
@@ -1486,6 +1490,23 @@
         </section>
 
         <!-- ── MOVIMIENTOS ── -->
+        <section id="recipes" class="hidden">
+            <div class="page-header">
+                <div>
+                    <h2 class="page-title">Fichas técnicas</h2>
+                    <p class="page-subtitle">Recetas, ingredientes y costos de elaboración</p>
+                </div>
+                <button id="btnNewRecipe" class="btn-primary" onclick="openRecipeModal()">＋ Nueva ficha técnica</button>
+            </div>
+            <div class="card" style="padding:16px;margin-bottom:16px">
+                <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px">
+                    <input id="recipeSearch" class="form-input" type="search" placeholder="🔍 Buscar elaboración o ingrediente…">
+                    <select id="recipeCategoryFilter" class="form-input form-select"><option value="">Todas las categorías</option></select>
+                </div>
+            </div>
+            <div id="recipesList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px"></div>
+        </section>
+
         <section id="movements" class="hidden">
             <div class="page-header">
                 <div>
@@ -1752,6 +1773,28 @@
                     <button type="submit" class="btn-primary" style="flex:1">Guardar Producto</button>
                     <button type="button" id="btnCancelProduct" class="btn-secondary">Cancelar</button>
                 </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Ficha técnica -->
+<div id="recipeModal" class="modal">
+    <div class="modal-box" style="max-width:820px;width:calc(100% - 2rem);max-height:92vh;overflow-y:auto">
+        <div class="modal-header" id="recipeModalTitle">Nueva ficha técnica</div>
+        <div class="modal-body">
+            <form id="recipeForm">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+                    <div style="grid-column:1/-1"><label class="form-label">Nombre de la elaboración *</label><input id="recipeName" class="form-input" required maxlength="120" placeholder="Ej.: Mojito clásico"></div>
+                    <div><label class="form-label">Categoría *</label><input id="recipeCategory" class="form-input" required list="recipeCategoryOptions" maxlength="60" placeholder="Ej.: Coctelería"><datalist id="recipeCategoryOptions"></datalist></div>
+                    <div><label class="form-label">Rendimiento por elaboración *</label><div style="display:grid;grid-template-columns:1fr 130px;gap:8px"><input id="recipeYield" class="form-input" type="number" min="0.000001" step="any" required value="1"><select id="recipeYieldUnit" class="form-input form-select"><option value="porciones">porciones</option><option value="und">unidades</option></select></div></div>
+                    <div style="grid-column:1/-1"><label class="form-label">Descripción / preparación (opcional)</label><textarea id="recipeDescription" class="form-input" rows="2" maxlength="1000" placeholder="Notas de preparación, presentación o servicio…"></textarea></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px;gap:10px"><div><div style="font-weight:800;color:var(--text-1)">Ingredientes</div><div style="font-size:12px;color:var(--text-3)">Las cantidades se convierten a la unidad de inventario del insumo.</div></div><button type="button" class="btn-secondary" onclick="addRecipeIngredientRow()">＋ Añadir ingrediente</button></div>
+                <div id="recipeIngredientsList" style="display:flex;flex-direction:column;gap:10px"></div>
+                <div id="recipeCostPreview" class="exchange-card" style="margin-top:16px;padding:14px"><div style="font-size:12px;color:var(--text-3)">Costo estimado</div><div id="recipeCostTotal" style="font-size:22px;font-weight:800">—</div><div id="recipeCostPerYield" style="font-size:12px;color:var(--text-3)">Completa los ingredientes para calcular.</div></div>
+                <input type="hidden" id="recipeId">
+                <div class="modal-footer" style="padding:20px 0 0;margin-top:8px"><button type="submit" class="btn-primary" style="flex:1">Guardar ficha técnica</button><button type="button" class="btn-secondary" onclick="closeRecipeModal()">Cancelar</button></div>
             </form>
         </div>
     </div>
@@ -2080,7 +2123,7 @@ const ROLES = {
     // NOTA (route B, Sprint U1): "locations" ya NO vive aquí — se quitó el array estático.
     // La fuente de verdad es el store 'locations', vía locations[].allowedRoles.
     // admin usa canViewAllLocations:true como bypass; el resto se resuelve en refreshAccessibleLocations().
-    admin: { sections:['dashboard','products','movements','reports'], movements:['Entrada','Salida','Merma','Transferencia','Devolución'], canViewAllLocations:true, canExport:true, canBackup:true, canEditExchangeRate:true, canDeleteProduct:true, canCreateProduct:true, canQuickSale:true, canViewCost:true, canManageCatalog:true },
+    admin: { sections:['dashboard','products','recipes','movements','reports'], movements:['Entrada','Salida','Merma','Transferencia','Devolución'], canViewAllLocations:true, canExport:true, canBackup:true, canEditExchangeRate:true, canDeleteProduct:true, canCreateProduct:true, canQuickSale:true, canViewCost:true, canManageCatalog:true },
     vendor_tienda: { sections:['products','movements'], movements:['Entrada','Salida','Merma','Devolución'], canViewAllLocations:false, canExport:false, canBackup:true, canEditExchangeRate:true, canDeleteProduct:false, canCreateProduct:true, canQuickSale:true, canViewCost:false, entradaCreateOnly:true, canManageCatalog:false }
 };
 // Etiquetas legibles de rol — usadas en los checkboxes de allowedRoles del modal de locación
@@ -2321,7 +2364,7 @@ document.addEventListener('keydown', (e) => {
 
 // ══ DATABASE ══
 const DB_NAME = 'TechInventoryLVCUP';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 
 // Unidades: la cantidad del producto se almacena en su unidad de inventario.
 // Las conversiones solo se permiten dentro del mismo grupo físico (masa o volumen).
@@ -2418,6 +2461,17 @@ function initDatabase() {
                 seedLocations.forEach(loc => locDynStore.add(loc));
             }
             // ========== FIN: STORES V5 — CATEGORIES / LOCATIONS ==========
+
+            // v7: fichas técnicas y categorías propias de elaboraciones.
+            if (!db.objectStoreNames.contains('recipes')) {
+                const recipeStore = db.createObjectStore('recipes', { keyPath:'id', autoIncrement:true });
+                recipeStore.createIndex('category','category',{unique:false});
+                recipeStore.createIndex('name','name',{unique:false});
+            }
+            if (!db.objectStoreNames.contains('recipeCategories')) {
+                const recipeCategoryStore = db.createObjectStore('recipeCategories', { keyPath:'id', autoIncrement:true });
+                recipeCategoryStore.createIndex('name','name',{unique:true});
+            }
 
             const productsStore = tx.objectStore('products');
             // v6: clasificación funcional y unidad de inventario. Los registros antiguos
@@ -2740,13 +2794,14 @@ function showSection(sectionId) {
     if (activeLink) activeLink.classList.add('active');
     if (sectionId === 'dashboard')   loadDashboard();
     if (sectionId === 'products')    loadProducts();
+    if (sectionId === 'recipes')     loadRecipes();
     if (sectionId === 'movements')   loadMovements();
     if (sectionId === 'reports')     loadDailySalesReport();
     // ── Móvil: cerrar drawer y actualizar label topbar ──
     if (window.innerWidth <= 768) closeMobileSidebar();
     var mobileLabel = document.getElementById('mobileCurrentSection');
     if (mobileLabel) {
-        var labels = { dashboard:'Dashboard', products:'Productos', movements:'Movimientos', reports:'Reportes' };
+        var labels = { dashboard:'Dashboard', products:'Productos', recipes:'Fichas técnicas', movements:'Movimientos', reports:'Reportes' };
         mobileLabel.textContent = labels[sectionId] || sectionId;
     }
 }
@@ -5161,6 +5216,9 @@ document.addEventListener('DOMContentLoaded', ()=>{
     document.getElementById('filterCategory').addEventListener('change',filterProducts);
     document.getElementById('filterLocation').addEventListener('change',filterProducts);
     document.getElementById('productForm').addEventListener('submit',saveProduct);
+    document.getElementById('recipeForm').addEventListener('submit',saveRecipe);
+    document.getElementById('recipeSearch').addEventListener('input', debounce(renderRecipesList, 180));
+    document.getElementById('recipeCategoryFilter').addEventListener('change', renderRecipesList);
     document.getElementById('btnCancelProduct').addEventListener('click',closeProductModal);
 
     document.getElementById('btnNewMovement').addEventListener('click',openMovementModal);
