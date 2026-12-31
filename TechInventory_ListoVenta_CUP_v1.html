@@ -5251,7 +5251,7 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
 
     // Backup de seguridad antes de fusionar (incluye todos los stores v5)
     const safetyBackup={
-        version:1, backupVersion:6,
+        version:1, backupVersion:7,
         exportedAt:new Date().toISOString(),
         exchangeRate:getExchangeRate(),
         products:currentProducts, movements:currentMovements,
@@ -5324,10 +5324,6 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
     for (const recipe of mergedRecipes) await addRecord('recipes',recipe);
     for (const category of mergedRecipeCategories) await addRecord('recipeCategories',category);
 
-    if (hasRecipesInBackup) {
-        for (const recipe of backup.recipes) await addRecord('recipes',recipe);
-        for (const category of backup.recipeCategories) await addRecord('recipeCategories',category);
-    }
     if (backup.exchangeRate) await saveExchangeRateToStore('USD', backup.exchangeRate);
     stampLastModified();
     const summary = [`✅ FUSIÓN COMPLETADA`,``,`Backup de seguridad descargado automáticamente.`,``,`Resultado:`,`  Productos:   ${mergedProducts.length} (${backup.products.filter(bp=>!currentProducts.find(p=>p.id===bp.id)).length} agregados)`,`  Movimientos: ${mergedMovements.length} (${newMovsToAdd.length} agregados)`,``,`Todos los datos han sido conservados.`].join('\n');
@@ -5357,6 +5353,10 @@ async function replaceWithBackup(backup) {
     if (hasCatalogInBackup) {
         for (const c of backup.categories) await addRecord('categories',c);
         for (const l of backup.locations)  await addRecord('locations',l);
+    }
+    if (hasRecipesInBackup) {
+        for (const recipe of backup.recipes) await addRecord('recipes',recipe);
+        for (const category of backup.recipeCategories) await addRecord('recipeCategories',category);
     }
     if (backup.exchangeRate) await saveExchangeRateToStore('USD', backup.exchangeRate);
     stampLastModified();
