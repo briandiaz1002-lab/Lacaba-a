@@ -2338,6 +2338,11 @@ function normalizeQuantity(value) {
     if (!Number.isFinite(n)) return 0;
     return Math.round((n + Number.EPSILON) * 1e9) / 1e9;
 }
+function normalizeQuantityForUnit(value, unit='und') {
+    const normalized = normalizeQuantity(value);
+    const group = UNIT_DEFINITIONS[unit]?.group;
+    return group === 'count' || group === 'portion' ? Math.round(normalized) : normalized;
+}
 function formatQuantity(value, unit='und') {
     const n = Number(value);
     if (!Number.isFinite(n)) return '0';
@@ -2983,9 +2988,9 @@ async function saveProduct(event) {
     const unit=document.getElementById('productUnit').value;
     const location=document.getElementById('productLocation').value.trim();
     const productId=document.getElementById('productId').value;
-    const quantity=normalizeQuantity(parseFloat(document.getElementById('productQuantity').value));
+    const quantity=normalizeQuantityForUnit(parseFloat(document.getElementById('productQuantity').value),unit);
     const salePriceRaw=parseFloat(document.getElementById('productSalePrice').value);
-    const minStock=normalizeQuantity(parseFloat(document.getElementById('productMinStock').value)||0);
+    const minStock=normalizeQuantityForUnit(parseFloat(document.getElementById('productMinStock').value)||0,unit);
     const role = ROLES[currentRole];
     if (!productType || !UNIT_DEFINITIONS[unit]) { await appAlert('Selecciona el tipo de producto y su unidad de inventario.','warning','Datos incompletos'); return; }
 
@@ -3442,10 +3447,11 @@ function closeQuickSaleModal() { document.getElementById('quickSaleModal').class
 async function saveQuickSale(event) {
     event.preventDefault();
     const productId=parseInt(document.getElementById('quickSaleProductId').value);
-    const quantity=normalizeQuantity(parseFloat(document.getElementById('quickSaleQuantity').value));
+    let quantity=normalizeQuantity(parseFloat(document.getElementById('quickSaleQuantity').value));
     const notes=document.getElementById('quickSaleNotes').value;
     const product=await getRecordById('products',productId);
     if (!product) { await appAlert('No se pudo encontrar el producto.','error','Error'); return; }
+    quantity=normalizeQuantityForUnit(quantity,product.unit||'und');
     if (product.productType === 'ingredient') { await appAlert('Este producto está clasificado como Solo insumo y no admite venta directa.','warning','Uso no permitido'); return; }
     if (!(quantity>0)) { await appAlert('La cantidad debe ser mayor que cero.','warning','Cantidad inválida'); return; }
     if (quantity>product.quantity) { await appAlert(`Stock insuficiente. Disponible: ${product.quantity} en ${product.location}.`,'warning','⚠️ Sin stock'); document.getElementById('quickSaleQuantity').value=product.quantity; return; }
@@ -3753,11 +3759,12 @@ async function saveMovement(event) {
     for (const div of itemDivs) {
         const idx=div.id.split('_')[1];
         const productId=parseInt(document.getElementById(`itemProduct_${idx}`).value);
-        const quantity=normalizeQuantity(parseFloat(document.getElementById(`itemQty_${idx}`).value));
+        let quantity=normalizeQuantity(parseFloat(document.getElementById(`itemQty_${idx}`).value));
         if (!productId) { await appAlert('Selecciona un producto en todos los campos.','warning','⚠️ Producto requerido'); return; }
         if (!(quantity>0)) { await appAlert('La cantidad debe ser mayor que cero.','warning','⚠️ Cantidad inválida'); return; }
         const product=await getRecordById('products',productId);
         if (!product) { await appAlert('No se pudo encontrar el producto.','error','Error'); return; }
+        quantity=normalizeQuantityForUnit(quantity,product.unit||'und');
         if (type==='Salida' && product.productType === 'ingredient') { await appAlert(`"${product.brand}" es Solo insumo y no puede registrarse como venta directa.`, 'warning', 'Uso no permitido'); return; }
         if ((type==='Salida'||type==='Merma'||type==='Transferencia')&&quantity>product.quantity) {
             await appAlert(`Stock insuficiente para "${product.brand}".\nDisponible: ${product.quantity} · Solicitado: ${quantity}`,'warning','⚠️ Stock insuficiente'); return;
@@ -3865,7 +3872,7 @@ async function saveMovement(event) {
 
         const movId = await addRecord('movements', {
             type,
-            items: [{ productId: mov.productId, quantity: mov.quantity, salePrice: mov.frozenSale,
+            items: [{ productId: mov.productId, quantity: mov.quantity, unit: mov.product.unit || 'und', salePrice: mov.frozenSale,
                       costPrice: mov.frozenCost, location: mov.itemLocation,
                       destProductId: realDestId, destLocation: mov.destLocation }],
             sourceLocation: sourceLocation || mov.itemLocation || '',
