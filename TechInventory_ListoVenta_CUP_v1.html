@@ -5331,17 +5331,39 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
     const mergedCategories  = [...currentCategories, ...backupCategories.filter(c=>!currentCatIds.has(c.id))];
     const mergedLocations   = [...currentLocations,  ...backupLocations.filter(l=>!currentLocIds.has(l.id))];
 
-    // Sprint 3: fusionar fichas y categorías sin duplicar IDs ni nombres de categoría.
-    const backupRecipes = backup.recipes || [];
-    const currentRecipeIds = new Set(currentRecipes.map(r=>r.id));
-    const mergedRecipes = [...currentRecipes, ...backupRecipes.filter(r=>!currentRecipeIds.has(r.id))];
-    const backupRecipeCategories = backup.recipeCategories || [];
-    const knownRecipeCategoryNames = new Set(currentRecipeCategories.map(c=>String(c.name||'').trim().toLocaleLowerCase()));
-    const mergedRecipeCategories = [...currentRecipeCategories, ...backupRecipeCategories.filter(c=>{
-        const key=String(c.name||'').trim().toLocaleLowerCase();
-        if(!key || knownRecipeCategoryNames.has(key)) return false;
-        knownRecipeCategoryNames.add(key); return true;
-    })];
+    // Sprint 3: fusionar fichas y categorías, resolviendo colisiones de IDs.
+    const backupRecipes = Array.isArray(backup.recipes) ? backup.recipes : [];
+    const currentRecipeIds = new Set(currentRecipes.map(r => Number(r.id)).filter(Number.isFinite));
+    let nextRecipeId = Math.max(0, ...currentRecipeIds) + 1;
+    const mergedRecipes = [...currentRecipes];
+    for (const recipe of backupRecipes) {
+        const currentWithSameId = currentRecipes.find(r => Number(r.id) === Number(recipe.id));
+        if (currentWithSameId && JSON.stringify(currentWithSameId) === JSON.stringify(recipe)) continue;
+        const copy = { ...recipe };
+        if (copy.id == null || currentRecipeIds.has(Number(copy.id))) {
+            while (currentRecipeIds.has(nextRecipeId)) nextRecipeId++;
+            copy.id = nextRecipeId++;
+        }
+        currentRecipeIds.add(Number(copy.id));
+        mergedRecipes.push(copy);
+    }
+    const backupRecipeCategories = Array.isArray(backup.recipeCategories) ? backup.recipeCategories : [];
+    const knownRecipeCategoryNames = new Set(currentRecipeCategories.map(c => String(c.name || '').trim().toLocaleLowerCase()));
+    const usedRecipeCategoryIds = new Set(currentRecipeCategories.map(c => Number(c.id)).filter(Number.isFinite));
+    let nextRecipeCategoryId = Math.max(0, ...usedRecipeCategoryIds) + 1;
+    const mergedRecipeCategories = [...currentRecipeCategories];
+    for (const category of backupRecipeCategories) {
+        const key = String(category.name || '').trim().toLocaleLowerCase();
+        if (!key || knownRecipeCategoryNames.has(key)) continue;
+        const copy = { ...category };
+        if (copy.id == null || usedRecipeCategoryIds.has(Number(copy.id))) {
+            while (usedRecipeCategoryIds.has(nextRecipeCategoryId)) nextRecipeCategoryId++;
+            copy.id = nextRecipeCategoryId++;
+        }
+        usedRecipeCategoryIds.add(Number(copy.id));
+        knownRecipeCategoryNames.add(key);
+        mergedRecipeCategories.push(copy);
+    }
 
     // Limpiar y reescribir todos los stores
     const storeNames = ['products','movements','costHistory','categories','locations','recipes','recipeCategories'];
