@@ -2979,6 +2979,35 @@ async function closeProductModal(force=false) {
     document.getElementById('productModal').classList.remove('active');
 }
 
+async function recordCostHistoryChange({ productId, previousCost, newCost, salePrice, margin, marginPct, movementId = null, source = 'product_edit', sourceLabel = 'Edición del producto', productName, unit, notes = '' }) {
+    const nextCost = roundMoney(Number(newCost) || 0);
+    const priorCost = previousCost == null || previousCost === '' ? null : roundMoney(Number(previousCost) || 0);
+    // El historial representa cambios reales de costo, no simples ediciones de otros campos.
+    if (nextCost <= 0 || (priorCost !== null && priorCost === nextCost)) return null;
+
+    const exchangeRateSnapshot = Number(getExchangeRate()) || 0;
+    return addRecord('costHistory', {
+        productId: Number(productId),
+        costPrice: nextCost,                 // Campo legado conservado para reportes existentes.
+        previousCostPrice: priorCost,
+        newCostPrice: nextCost,
+        salePrice: roundMoney(Number(salePrice) || 0),
+        margin: margin == null ? null : roundMoney(Number(margin) || 0),
+        marginPct: marginPct == null ? null : roundMoney(Number(marginPct) || 0),
+        exchangeRate: exchangeRateSnapshot,  // Campo legado.
+        exchangeRateSnapshot,
+        currency: 'CUP',
+        date: Date.now(),
+        movementId,
+        source,
+        sourceLabel,
+        productNameSnapshot: productName || '',
+        unitSnapshot: unit || 'und',
+        notes: String(notes || ''),
+        isMigrated: false
+    });
+}
+
 async function saveProduct(event) {
     event.preventDefault();
     const brand=document.getElementById('productBrand').value.trim();
@@ -3073,19 +3102,21 @@ async function saveProduct(event) {
     }
     if (productId) {
         productData.id=parseInt(productId);
+        const previousProduct = await getRecordById('products', productData.id);
         await updateRecord('products',productData);
-        // F4: si hay precio de costo conocido, actualizar costHistory con la tasa actual
         if (!costPending && price > 0) {
-            await addRecord('costHistory', {
-                productId:    parseInt(productId),
-                costPrice:    roundMoney(price),
-                salePrice:    roundMoney(salePrice),
-                margin:       productData.margin,
-                marginPct:    productData.marginPct,
-                exchangeRate: getExchangeRate(),
-                date:         Date.now(),
-                movementId:   null,
-                isMigrated:   false
+            await recordCostHistoryChange({
+                productId: productData.id,
+                previousCost: previousProduct?.costPending ? null : (previousProduct?.price ?? null),
+                newCost: price,
+                salePrice,
+                margin: productData.margin,
+                marginPct: productData.marginPct,
+                source: previousProduct?.costPending ? 'cost_completed' : 'product_edit',
+                sourceLabel: previousProduct?.costPending ? 'Costo inicial completado' : 'Cambio manual de costo',
+                productName: [brand, color].filter(Boolean).join(' — '),
+                unit,
+                notes: previousProduct?.costPending ? 'Se completó el costo pendiente del producto.' : ''
             });
         }
         showToast('Los cambios han sido guardados.','success','Producto actualizado');
@@ -3101,20 +3132,22 @@ async function saveProduct(event) {
                 undone: false,
                 registeredBy: currentUser || 'Admin'
             });
-            // F1: registrar costHistory solo si hay precio de costo conocido
-            if (!costPending && price > 0) {
-                await addRecord('costHistory', {
-                    productId:    newId,
-                    costPrice:    roundMoney(price),
-                    salePrice:    roundMoney(salePrice),
-                    margin:       productData.margin,
-                    marginPct:    productData.marginPct,
-                    exchangeRate: getExchangeRate(),
-                    date:         Date.now(),
-                    movementId:   movId,
-                    isMigrated:   false
-                });
-            }
+        }
+        // Registrar el costo inicial incluso cuando el producto comienza sin existencias.
+        if (!costPending && price > 0) {
+            await recordCostHistoryChange({
+                productId: newId,
+                previousCost: null,
+                newCost: price,
+                salePrice,
+                margin: productData.margin,
+                marginPct: productData.marginPct,
+                movementId: movId || null,
+                source: 'initial_cost',
+                sourceLabel: 'Costo inicial del producto',
+                productName: [brand, color].filter(Boolean).join(' — '),
+                unit
+            });
         }
         showToast(costPending ? 'Producto creado. La admin debe completar el precio de compra.' : 'El producto fue añadido al inventario.', 'success', costPending ? '⚠️ Costo pendiente' : 'Producto creado');
     }
