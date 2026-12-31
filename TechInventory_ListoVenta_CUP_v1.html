@@ -2927,9 +2927,11 @@ async function loadProducts() {
             document.getElementById('vendorRateInput').value = '';
         }
     }
+    if(productViewMode === 'menu') await loadMenuView();
 }
 
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 50;
+const PRODUCT_PAGE_SIZE = 25;
 let currentPage = 1;
 let filteredProductsCache = [];
 let selectedProductIds = new Set(); // ── venta múltiple: IDs seleccionados persistentes
@@ -2942,10 +2944,10 @@ function renderProductsTable(products) {
 
 function renderPage() {
     const total = filteredProductsCache.length;
-    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const totalPages = Math.max(1, Math.ceil(total / PRODUCT_PAGE_SIZE));
     currentPage = Math.min(currentPage, totalPages);
-    const start = (currentPage-1)*PAGE_SIZE;
-    const end = Math.min(start+PAGE_SIZE, total);
+    const start = (currentPage-1)*PRODUCT_PAGE_SIZE;
+    const end = Math.min(start+PRODUCT_PAGE_SIZE, total);
     const pageProducts = filteredProductsCache.slice(start, end);
     const tbody = document.getElementById('productsTableBody');
     tbody.innerHTML = '';
@@ -4160,12 +4162,15 @@ function renderMovementsPage() {
 
         const item = items[0];
         const product = productsById[item.productId];
-        const name = product ? `${product.brand} - ${product.color}` : (item.archivedName||movement.archivedName||'⚠️ Eliminado');
+        const isMenuSale = Array.isArray(movement.menuSaleDetails) && movement.menuSaleDetails.length > 0;
+        const name = isMenuSale ? '🍽️ ' + movement.menuSaleDetails.map(d=>d.recipeName+' × '+d.quantity).join(', ') : (product ? `${product.brand} - ${product.color}` : (item.archivedName||movement.archivedName||'⚠️ Eliminado'));
+        const displayQuantity = isMenuSale ? movement.menuSaleDetails.map(d=>d.recipeName+' × '+d.quantity).join(', ') : item.quantity;
         let saleCells = '';
         if (hasSales) {
             if (movement.type==='Salida') {
-                const iSale     = roundMoney((item.salePrice||0)*item.quantity);
-                const iProfit   = roundMoney(((item.salePrice||0)-(item.costPrice||0))*item.quantity);
+                const iSale     = isMenuSale ? roundMoney(Number(movement.totalSale)||0) : roundMoney((item.salePrice||0)*item.quantity);
+                const totalMenuCost = isMenuSale ? roundMoney(items.reduce((sum,x)=>sum+roundMoney((x.costPrice||0)*x.quantity),0)) : 0;
+                const iProfit   = isMenuSale ? roundMoney(iSale-totalMenuCost) : roundMoney(((item.salePrice||0)-(item.costPrice||0))*item.quantity);
                 const histRate  = movement.exchangeRateUsed || getExchangeRate();
                 const iSaleUSD  = roundMoney(iSale / histRate);
                 if (ROLES[currentRole].canViewCost) {
@@ -4179,11 +4184,11 @@ function renderMovementsPage() {
             <tr class="${movement.undone?'undone-row':''}">
                 <td style="font-size:12.5px;color:var(--text-2)">${date}${movement.undone?'<br><span style="font-size:11px;color:var(--text-3);font-style:italic">Deshecho</span>':''}</td>
                 <td><span class="badge ${badgeClass}">${movement.type}</span></td>
-                <td style="font-size:13px;font-weight:500">${name}</td>
-                <td style="font-weight:700">${item.quantity}</td>
-                <td style="color:var(--text-2)">${sourceLocation}</td>
+                <td style="font-size:13px;font-weight:500">${escHtml(name)}</td>
+                <td style="font-weight:700">${escHtml(displayQuantity)}</td>
+                <td style="color:var(--text-2)">${escHtml(sourceLocation)}</td>
                 ${saleCells}
-                <td style="font-size:12.5px;color:var(--text-3)">${movement.notes||'—'}</td>
+                <td style="font-size:12.5px;color:var(--text-3)">${escHtml(movement.notes||'—')}</td>
                 <td>${undoneBtn}</td>
             </tr>`;
     }
