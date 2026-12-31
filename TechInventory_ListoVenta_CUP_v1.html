@@ -3171,6 +3171,7 @@ async function openCostHistory(productId) {
         .sort((a, b) => Number(a.date || 0) - Number(b.date || 0));
     const money = value => value == null || value === '' ? '—' : roundMoney(Number(value) || 0).toFixed(2) + ' CUP';
     const dateLabel = value => value ? new Date(value).toLocaleString('es-CU') : '—';
+    const escapeCostText = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
     const rows = records.length ? records.slice().reverse().map(item => {
         const previous = item.previousCostPrice;
         const next = item.newCostPrice ?? item.costPrice;
@@ -3181,11 +3182,11 @@ async function openCostHistory(productId) {
         const deltaColor = typeof delta === 'number' ? (delta > 0 ? '#B45309' : delta < 0 ? '#047857' : '#64748B') : '#64748B';
         return `<tr>
             <td style="white-space:nowrap">${dateLabel(item.date)}</td>
-            <td>${item.sourceLabel || (item.isMigrated ? 'Registro histórico importado' : 'Cambio de costo')}</td>
+            <td>${escapeCostText(item.sourceLabel || (item.isMigrated ? 'Registro histórico importado' : 'Cambio de costo'))}</td>
             <td>${previous == null ? '—' : money(previous)}</td>
             <td style="font-weight:700">${money(next)}</td>
             <td style="font-weight:700;color:${deltaColor}">${deltaLabel}</td>
-            <td>${item.exchangeRateSnapshot ?? item.exchangeRate ?? '—'}</td>
+            <td>${escapeCostText(item.exchangeRateSnapshot ?? item.exchangeRate ?? '—')}</td>
         </tr>`;
     }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--text-3);padding:24px">Todavía no hay variaciones de costo registradas.</td></tr>';
     const values = records.map(item => Number(item.newCostPrice ?? item.costPrice)).filter(value => Number.isFinite(value) && value > 0);
@@ -3198,7 +3199,7 @@ async function openCostHistory(productId) {
     modal.innerHTML = `<section style="background:#fff;border-radius:16px;width:min(100%,980px);max-height:88vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)">
         <header style="padding:22px 24px;border-bottom:1px solid var(--border-2);display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
             <div><div style="font-size:18px;font-weight:800;color:var(--text-1)">Historial de costos</div>
-            <div style="font-size:13px;color:var(--text-3);margin-top:4px">${[product.brand, product.color].filter(Boolean).join(' — ')} · ${product.unit || 'und'}</div></div>
+            <div style="font-size:13px;color:var(--text-3);margin-top:4px">${escapeCostText([product.brand, product.color].filter(Boolean).join(' — '))} · ${escapeCostText(product.unit || 'und')}</div></div>
             <button type="button" id="closeCostHistory" class="btn-icon" aria-label="Cerrar">✕</button>
         </header>
         <div style="padding:20px 24px">
