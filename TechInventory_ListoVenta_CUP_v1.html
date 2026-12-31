@@ -3122,8 +3122,9 @@ async function saveProduct(event) {
         showToast('Los cambios han sido guardados.','success','Producto actualizado');
     } else {
         const newId = await addRecord('products', productData);
+        let initialMovementId = null;
         if (quantity > 0) {
-            const movId = await addRecord('movements', {
+            initialMovementId = await addRecord('movements', {
                 type: 'Entrada',
                 items: [{ productId: newId, quantity, unit, salePrice: roundMoney(salePrice), costPrice: roundMoney(price), location }],
                 sourceLocation: location,
@@ -3142,7 +3143,7 @@ async function saveProduct(event) {
                 salePrice,
                 margin: productData.margin,
                 marginPct: productData.marginPct,
-                movementId: movId || null,
+                movementId: initialMovementId,
                 source: 'initial_cost',
                 sourceLabel: 'Costo inicial del producto',
                 productName: [brand, color].filter(Boolean).join(' — '),
