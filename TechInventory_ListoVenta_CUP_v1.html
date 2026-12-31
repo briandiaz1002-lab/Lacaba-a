@@ -1683,8 +1683,36 @@
                         </select>
                     </div>
                     <div>
+                        <label class="form-label">Tipo de producto *</label>
+                        <select id="productType" required class="form-input form-select">
+                            <option value="">Seleccionar uso…</option>
+                            <option value="ingredient">Solo insumo</option>
+                            <option value="ready">Solo listo para venta</option>
+                            <option value="both">Ambos</option>
+                            <option value="unclassified" disabled>Pendiente de clasificar (registro antiguo)</option>
+                        </select>
+                        <p style="font-size:11px;color:var(--text-3);margin-top:4px">Define si puede usarse en elaboraciones, venderse directamente o ambas cosas.</p>
+                    </div>
+                    <div>
+                        <label class="form-label">Unidad de inventario *</label>
+                        <select id="productUnit" required class="form-input form-select">
+                            <option value="und">Unidad (und)</option>
+                            <option value="porciones">Porciones</option>
+                            <option value="kg">Kilogramo (kg)</option>
+                            <option value="g">Gramo (g)</option>
+                            <option value="mg">Miligramo (mg)</option>
+                            <option value="lb">Libra (lb)</option>
+                            <option value="oz">Onza (oz)</option>
+                            <option value="l">Litro (L)</option>
+                            <option value="ml">Mililitro (ml)</option>
+                            <option value="tsp">Cucharadita (tsp)</option>
+                            <option value="tbsp">Cucharada (tbsp)</option>
+                            <option value="fl_oz">Onza líquida (fl oz)</option>
+                        </select>
+                    </div>
+                    <div>
                         <label class="form-label">Cantidad Inicial *</label>
-                        <input type="number" id="productQuantity" required min="0" class="form-input">
+                        <input type="number" id="productQuantity" required min="0" step="any" class="form-input">
                         <p id="productQtyHint" class="hidden" style="font-size:11.5px;color:var(--amber);margin-top:5px">🔒 Bloqueado en edición. Usa un movimiento para cambiar el stock.</p>
                     </div>
                     <div id="productPriceRow">
@@ -1716,7 +1744,7 @@
                     </div>
                     <div>
                         <label class="form-label">Stock Mínimo *</label>
-                        <input type="number" id="productMinStock" required min="0" class="form-input">
+                        <input type="number" id="productMinStock" required min="0" step="any" class="form-input">
                     </div>
                 </div>
                 <input type="hidden" id="productId">
@@ -1815,7 +1843,7 @@
                 <div style="display:flex;flex-direction:column;gap:14px">
                     <div>
                         <label class="form-label">Cantidad *</label>
-                        <input type="number" id="quickSaleQuantity" required min="1" value="1" class="form-input">
+                        <input type="number" id="quickSaleQuantity" required min="0.000001" step="any" value="1" class="form-input">
                         <p style="font-size:11.5px;color:var(--text-3);margin-top:5px">
                             Stock disponible: <strong id="quickSaleStock">0</strong> · Ubicación: <span id="quickSaleLocation" style="font-weight:600;color:var(--navy)"></span>
                         </p>
@@ -2293,7 +2321,40 @@ document.addEventListener('keydown', (e) => {
 
 // ══ DATABASE ══
 const DB_NAME = 'TechInventoryLVCUP';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
+
+// Unidades: la cantidad del producto se almacena en su unidad de inventario.
+// Las conversiones solo se permiten dentro del mismo grupo físico (masa o volumen).
+const UNIT_DEFINITIONS = {
+    und:{group:'count',factor:1,label:'und'}, porciones:{group:'portion',factor:1,label:'porciones'},
+    kg:{group:'mass',factor:1000,label:'kg'}, g:{group:'mass',factor:1,label:'g'}, mg:{group:'mass',factor:0.001,label:'mg'},
+    lb:{group:'mass',factor:453.59237,label:'lb'}, oz:{group:'mass',factor:28.349523125,label:'oz'},
+    l:{group:'volume',factor:1000,label:'L'}, ml:{group:'volume',factor:1,label:'ml'},
+    tsp:{group:'volume',factor:4.928921594,label:'tsp'}, tbsp:{group:'volume',factor:14.786764782,label:'tbsp'},
+    fl_oz:{group:'volume',factor:29.573529563,label:'fl oz'}
+};
+function normalizeQuantity(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    return Math.round((n + Number.EPSILON) * 1e9) / 1e9;
+}
+function normalizeQuantityForUnit(value, unit='und') {
+    const normalized = normalizeQuantity(value);
+    const group = UNIT_DEFINITIONS[unit]?.group;
+    return group === 'count' || group === 'portion' ? Math.round(normalized) : normalized;
+}
+function formatQuantity(value, unit='und') {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '0';
+    const decimals = ['und','porciones'].includes(unit) ? 0 : 6;
+    return new Intl.NumberFormat('es-ES',{maximumFractionDigits:decimals}).format(n);
+}
+function convertUnitQuantity(value, fromUnit, toUnit) {
+    const from = UNIT_DEFINITIONS[fromUnit], to = UNIT_DEFINITIONS[toUnit];
+    if (!from || !to || from.group !== to.group) return null;
+    return normalizeQuantity(Number(value) * from.factor / to.factor);
+}
+function quantityUnitLabel(unit='und') { return UNIT_DEFINITIONS[unit]?.label || unit || 'und'; }
 let db;
 let allProductsCache = [];
 let productsById = {};
@@ -2358,31 +2419,45 @@ function initDatabase() {
             }
             // ========== FIN: STORES V5 — CATEGORIES / LOCATIONS ==========
 
-            // ── Migración: poblar costHistory desde productos existentes ──
-            const migrateTS = Date.now();
             const productsStore = tx.objectStore('products');
-            const costHistoryStore = tx.objectStore('costHistory');
-            const getAllReq = productsStore.getAll();
-            getAllReq.onsuccess = () => {
-                const existingProducts = getAllReq.result || [];
-                existingProducts.forEach(p => {
-                    const cost = roundMoney(p.price || 0);
-                    const sale = roundMoney(p.salePrice || p.price || 0);
-                    const margin = roundMoney(sale - cost);
-                    const marginPct = cost > 0 ? roundMoney((margin / cost) * 100) : 0;
-                    costHistoryStore.add({
-                        productId:    p.id,
-                        costPrice:    cost,
-                        salePrice:    sale,
-                        margin,
-                        marginPct,
-                        exchangeRate: null,   // null = tasa desconocida en migración
-                        date:         p.dateAdded || migrateTS,
-                        movementId:   null,
-                        isMigrated:   true
-                    });
-                });
+            // v6: clasificación funcional y unidad de inventario. Los registros antiguos
+            // quedan pendientes de clasificar, conservando la venta directa existente.
+            if (!productsStore.indexNames.contains('productType')) productsStore.createIndex('productType','productType',{unique:false});
+            if (!productsStore.indexNames.contains('unit')) productsStore.createIndex('unit','unit',{unique:false});
+            const legacyCursor = productsStore.openCursor();
+            legacyCursor.onsuccess = (event) => {
+                const cursor = event.target.result;
+                if (!cursor) return;
+                const product = cursor.value;
+                let changed = false;
+                if (!product.productType) { product.productType = 'unclassified'; changed = true; }
+                if (!product.unit) { product.unit = 'und'; changed = true; }
+                if (product.quantityPrecision == null) { product.quantityPrecision = ['und','porciones'].includes(product.unit) ? 0 : 6; changed = true; }
+                if (changed) cursor.update(product);
+                cursor.continue();
             };
+
+            // La carga inicial de historial solo corresponde a la migración v3→v4.
+            // Evita duplicar registros cada vez que se eleva la versión de la base.
+            if (e.oldVersion < 4) {
+                const migrateTS = Date.now();
+                const costHistoryStore = tx.objectStore('costHistory');
+                const getAllReq = productsStore.getAll();
+                getAllReq.onsuccess = () => {
+                    const existingProducts = getAllReq.result || [];
+                    existingProducts.forEach(p => {
+                        const cost = roundMoney(p.price || 0);
+                        const sale = roundMoney(p.salePrice || p.price || 0);
+                        const margin = roundMoney(sale - cost);
+                        const marginPct = cost > 0 ? roundMoney((margin / cost) * 100) : 0;
+                        costHistoryStore.add({
+                            productId: p.id, costPrice: cost, salePrice: sale, margin, marginPct,
+                            exchangeRate: null, date: p.dateAdded || migrateTS,
+                            movementId: null, isMigrated: true
+                        });
+                    });
+                };
+            }
         };
     });
 }
@@ -2734,15 +2809,16 @@ function renderPage() {
         const isSelected   = selectedProductIds.has(product.id);
         const sinStock     = product.quantity === 0;
         const noSaleLoc    = product.location === 'Almacén central';
-        const checkboxBlocked = sinStock || noSaleLoc;
-        const checkboxTitle = noSaleLoc ? 'Almacén central no permite venta directa' : (sinStock ? 'Sin stock — no se puede vender' : '');
+        const isIngredient = product.productType === 'ingredient';
+        const checkboxBlocked = sinStock || noSaleLoc || isIngredient;
+        const checkboxTitle = isIngredient ? 'Clasificado como Solo insumo' : (noSaleLoc ? 'Almacén central no permite venta directa' : (sinStock ? 'Sin stock — no se puede vender' : ''));
         tbody.innerHTML += `
             <tr class="${sinStock?'zero-stock-row':''}">
                 <td style="width:40px;text-align:center"><input type="checkbox" class="product-checkbox" data-id="${product.id}" ${isSelected&&!checkboxBlocked?'checked':''} ${checkboxBlocked?`disabled title="${checkboxTitle}"`:''} onchange="toggleProductSelection(${product.id}, this.checked)" style="${checkboxBlocked?'opacity:0.3;cursor:not-allowed':''}"></td>
                 <td style="font-weight:600">${product.brand}${costPendingBadge}</td>
                 <td style="color:var(--text-2)">${product.color}</td>
                 <td><span class="badge badge-info">${product.category}</span></td>
-                <td style="font-weight:700;font-size:15px">${product.quantity}</td>
+                <td style="font-weight:700;font-size:15px">${formatQuantity(product.quantity,product.unit||'und')} <span style="font-size:11px;color:var(--text-3)">${quantityUnitLabel(product.unit||'und')}</span></td>
                 <td>
                     ${ROLES[currentRole].canViewCost ? `<span class="price-display" style="color:var(--text-2)">$${roundMoney(product.price).toFixed(2)}</span>` : ''}
                     <span class="price-display" style="color:#065F46;${ROLES[currentRole].canViewCost?'display:block;font-size:12px;font-weight:700':''}">↗ $${roundMoney(product.salePrice||product.price).toFixed(2)} CUP</span>
@@ -2753,8 +2829,8 @@ function renderPage() {
                 <td><span class="badge ${stockCls}">${stockTxt}</span></td>
                 <td>
                     <div style="display:flex;align-items:center;gap:6px">
-                        ${noSaleLoc
-                            ? `<span class="btn-sale" style="opacity:0.35;cursor:not-allowed;background:var(--surface-2);color:var(--text-3)" title="Almacén central no permite venta directa">💰 Vender</span>`
+                        ${(noSaleLoc || isIngredient)
+                            ? `<span class="btn-sale" style="opacity:0.35;cursor:not-allowed;background:var(--surface-2);color:var(--text-3)" title="${isIngredient?'Solo insumo: no admite venta directa':'Almacén central no permite venta directa'}">💰 Vender</span>`
                             : `<button class="btn-sale btn-quick-sale" data-id="${product.id}">💰 Vender</button>`}
                         <button class="btn-icon btn-edit-product" data-id="${product.id}" title="Editar">✏️</button>
                         <button class="btn-icon danger btn-delete-product" data-id="${product.id}" title="Eliminar">🗑️</button>
@@ -2855,6 +2931,8 @@ function openProductModal(productId=null) {
             document.getElementById('productBrand').value = product.brand;
             document.getElementById('productColor').value = product.color;
             document.getElementById('productCategory').value = product.category;
+            document.getElementById('productType').value = product.productType || 'unclassified';
+            document.getElementById('productUnit').value = product.unit || 'und';
             document.getElementById('productQuantity').value = product.quantity;
             document.getElementById('productPrice').value = product.price || '';
             document.getElementById('productSalePrice').value = product.salePrice||'';
@@ -2906,12 +2984,15 @@ async function saveProduct(event) {
     const brand=document.getElementById('productBrand').value.trim();
     const color=document.getElementById('productColor').value.trim();
     const category=document.getElementById('productCategory').value.trim();
+    const productType=document.getElementById('productType').value;
+    const unit=document.getElementById('productUnit').value;
     const location=document.getElementById('productLocation').value.trim();
     const productId=document.getElementById('productId').value;
-    const quantity=parseInt(document.getElementById('productQuantity').value);
+    const quantity=normalizeQuantityForUnit(parseFloat(document.getElementById('productQuantity').value),unit);
     const salePriceRaw=parseFloat(document.getElementById('productSalePrice').value);
-    const minStock=parseInt(document.getElementById('productMinStock').value)||0;
+    const minStock=normalizeQuantityForUnit(parseFloat(document.getElementById('productMinStock').value)||0,unit);
     const role = ROLES[currentRole];
+    if (!productType || !UNIT_DEFINITIONS[unit]) { await appAlert('Selecciona el tipo de producto y su unidad de inventario.','warning','Datos incompletos'); return; }
 
     // Precio de compra — solo admin lo ingresa, y puede dejarlo vacío (costPending)
     let price = 0;
@@ -2958,6 +3039,13 @@ async function saveProduct(event) {
        originalDateAdded = (originalProduct && originalProduct.dateAdded)
         ? originalProduct.dateAdded
         : Date.now();
+        if (originalProduct && (originalProduct.unit || 'und') !== unit) {
+            const relatedMovements = await getAllRecords('movements');
+            if (relatedMovements.some(m => (m.items || [{productId:m.productId}]).some(item => item.productId === originalProduct.id))) {
+                await appAlert('No se puede cambiar la unidad porque este producto ya tiene movimientos registrados. Crear un producto nuevo con la unidad correcta evita alterar el significado del historial.','warning','Unidad protegida por historial');
+                return;
+            }
+        }
         // Al editar, preservar costPending si existía y el admin no completó el costo
         if (originalProduct?.costPending && role.canViewCost && price > 0) {
             costPending = false; // admin completó el costo — quitar bandera
@@ -2974,7 +3062,7 @@ async function saveProduct(event) {
             costPending = originalProduct?.costPending || false;
         }
     }
-    const productData = { brand, color, category, quantity, price, salePrice, location, minStock, dateAdded: originalDateAdded, costPending };
+    const productData = { brand, color, category, productType, unit, quantity, quantityPrecision:['und','porciones'].includes(unit)?0:6, price, salePrice, location, minStock, dateAdded: originalDateAdded, costPending };
     // F1: calcular y almacenar margen (solo si hay precio de costo)
     if (price > 0) {
         productData.margin    = roundMoney(salePrice - price);
@@ -3006,7 +3094,7 @@ async function saveProduct(event) {
         if (quantity > 0) {
             const movId = await addRecord('movements', {
                 type: 'Entrada',
-                items: [{ productId: newId, quantity, salePrice: roundMoney(salePrice), costPrice: roundMoney(price), location }],
+                items: [{ productId: newId, quantity, unit, salePrice: roundMoney(salePrice), costPrice: roundMoney(price), location }],
                 sourceLocation: location,
                 notes: costPending ? 'Entrada inicial — costo pendiente de completar' : 'Entrada inicial — producto creado',
                 date: Date.now(),
@@ -3184,7 +3272,7 @@ async function openMultiSaleModal() {
             </div>
             <div style="display:flex;align-items:center;gap:12px">
                 <label style="font-size:12px;font-weight:600;color:var(--text-2);white-space:nowrap;text-transform:uppercase;letter-spacing:0.4px">Cantidad</label>
-                <input type="number" class="form-input ms-qty-input"
+                <input type="number" step="any" min="0" class="form-input ms-qty-input"
                     data-product-id="${p.id}" data-sale-price="${sp}" data-max="${p.quantity}"
                     min="${sinStock?0:1}" max="${p.quantity}" value="${sinStock?0:1}"
                     ${sinStock?'disabled':''}
@@ -3209,8 +3297,8 @@ async function openMultiSaleModal() {
 function updateMultiSaleTotal() {
     let total = 0;
     document.querySelectorAll('.ms-qty-input:not(:disabled)').forEach(input => {
-        const max   = parseInt(input.dataset.max) || 0;
-        const raw   = parseInt(input.value) || 0;
+        const max   = Number(input.dataset.max) || 0;
+        const raw   = Number(input.value) || 0;
         const qty   = Math.max(0, Math.min(raw, max));
         const price = parseFloat(input.dataset.salePrice) || 0;
         const sub   = roundMoney(qty * price);
@@ -3239,10 +3327,11 @@ async function confirmMultiSale() {
         for (const input of document.querySelectorAll('.ms-qty-input:not(:disabled)')) {
             const productId = parseInt(input.dataset.productId);
             const max       = parseInt(input.dataset.max) || 0;
-            const qty       = Math.max(0, Math.min(parseInt(input.value)||0, max));
+            const qty       = normalizeQuantity(Math.max(0, Math.min(Number(input.value)||0, max)));
             if (qty === 0) continue;
             const product   = productsById[productId];
             if (!product) continue;
+            if (product.productType === 'ingredient') { await appAlert(`"${escHtml(product.brand)}" es Solo insumo y no puede venderse directamente.`, 'warning', 'Uso no permitido'); return; }
             if (qty > product.quantity) {
                 await appAlert(`Stock insuficiente para "${escHtml(product.brand)}". Disponible: ${product.quantity}.`, 'warning', '⚠️ Sin stock suficiente');
                 return;
@@ -3250,6 +3339,7 @@ async function confirmMultiSale() {
             items.push({
                 productId,
                 quantity:  qty,
+                unit: product.unit || 'und',
                 salePrice: roundMoney(product.salePrice || product.price || 0),
                 costPrice: roundMoney(product.price || 0),
                 location:  product.location
@@ -3268,7 +3358,7 @@ async function confirmMultiSale() {
         for (const item of items) {
             const p = await getRecordById('products', item.productId);
             if (!p) continue;
-            p.quantity -= item.quantity;
+            p.quantity = normalizeQuantity(p.quantity - item.quantity);
             await updateRecord('products', p);
             productsById[p.id] = p;
 
@@ -3357,16 +3447,19 @@ function closeQuickSaleModal() { document.getElementById('quickSaleModal').class
 async function saveQuickSale(event) {
     event.preventDefault();
     const productId=parseInt(document.getElementById('quickSaleProductId').value);
-    const quantity=parseInt(document.getElementById('quickSaleQuantity').value);
+    let quantity=normalizeQuantity(parseFloat(document.getElementById('quickSaleQuantity').value));
     const notes=document.getElementById('quickSaleNotes').value;
     const product=await getRecordById('products',productId);
     if (!product) { await appAlert('No se pudo encontrar el producto.','error','Error'); return; }
+    quantity=normalizeQuantityForUnit(quantity,product.unit||'und');
+    if (product.productType === 'ingredient') { await appAlert('Este producto está clasificado como Solo insumo y no admite venta directa.','warning','Uso no permitido'); return; }
+    if (!(quantity>0)) { await appAlert('La cantidad debe ser mayor que cero.','warning','Cantidad inválida'); return; }
     if (quantity>product.quantity) { await appAlert(`Stock insuficiente. Disponible: ${product.quantity} en ${product.location}.`,'warning','⚠️ Sin stock'); document.getElementById('quickSaleQuantity').value=product.quantity; return; }
     const frozenCostPrice=roundMoney(product.price);
     const frozenSalePrice=roundMoney(product.salePrice||product.price);
-    product.quantity-=quantity;
+    product.quantity=normalizeQuantity(product.quantity-quantity);
     await updateRecord('products',product);
-    await addRecord('movements',{ type:'Salida', items:[{productId,quantity,salePrice:frozenSalePrice,costPrice:frozenCostPrice,location:product.location}], sourceLocation:product.location, notes:notes||'Venta rápida', date:Date.now(), undone:false, registeredBy:currentUser||'Admin', exchangeRateUsed:getExchangeRate() });
+    await addRecord('movements',{ type:'Salida', items:[{productId,quantity,unit:product.unit||'und',salePrice:frozenSalePrice,costPrice:frozenCostPrice,location:product.location}], sourceLocation:product.location, notes:notes||'Venta rápida', date:Date.now(), undone:false, registeredBy:currentUser||'Admin', exchangeRateUsed:getExchangeRate() });
     stampLastModified();
     showToast('La venta fue registrada correctamente.','success','💰 Venta completada');
     closeQuickSaleModal(); loadMovements(); loadProducts(); loadDashboard();
@@ -3400,7 +3493,7 @@ function addSaleItem(filterLocation='') {
             </div>
             <div>
                 <label class="form-label">Cantidad *</label>
-                <input type="number" id="itemQty_${idx}" required min="1" value="1" class="form-input" disabled>
+                <input type="number" id="itemQty_${idx}" required min="0.000001" step="any" value="1" class="form-input" disabled>
                 <p style="font-size:11.5px;color:var(--text-3);margin-top:4px">Stock: <span id="itemStock_${idx}">—</span>${showSalePrice?' · Venta: <span id="itemSalePriceLabel_'+idx+'" style="font-weight:600;color:var(--emerald)">—</span>':''}</p>
             </div>
         </div>`;
@@ -3427,7 +3520,7 @@ function filterProductDropdown(idx, forcedLocation=null) {
     const alreadySelected=getSelectedProductIds(idx);
     const filtered=allProductsCache.filter(p=>{
         const matchLoc=!filterLoc||p.location===filterLoc;
-        const matchSaleLoc=movType!=='Salida'||p.location!=='Almacén central';
+        const matchSaleLoc=movType!=='Salida'||(p.location!=='Almacén central' && p.productType!=='ingredient');
         const matchQuery=!query||p.brand.toLowerCase().includes(query)||p.color.toLowerCase().includes(query)||p.category.toLowerCase().includes(query)||p.location.toLowerCase().includes(query);
         const notDuplicate=!alreadySelected.has(p.id);
         return matchLoc&&matchSaleLoc&&matchQuery&&notDuplicate;
@@ -3666,11 +3759,13 @@ async function saveMovement(event) {
     for (const div of itemDivs) {
         const idx=div.id.split('_')[1];
         const productId=parseInt(document.getElementById(`itemProduct_${idx}`).value);
-        const quantity=parseInt(document.getElementById(`itemQty_${idx}`).value);
+        let quantity=normalizeQuantity(parseFloat(document.getElementById(`itemQty_${idx}`).value));
         if (!productId) { await appAlert('Selecciona un producto en todos los campos.','warning','⚠️ Producto requerido'); return; }
-        if (!quantity||quantity<1) { await appAlert('La cantidad debe ser mayor que cero.','warning','⚠️ Cantidad inválida'); return; }
+        if (!(quantity>0)) { await appAlert('La cantidad debe ser mayor que cero.','warning','⚠️ Cantidad inválida'); return; }
         const product=await getRecordById('products',productId);
         if (!product) { await appAlert('No se pudo encontrar el producto.','error','Error'); return; }
+        quantity=normalizeQuantityForUnit(quantity,product.unit||'und');
+        if (type==='Salida' && product.productType === 'ingredient') { await appAlert(`"${product.brand}" es Solo insumo y no puede registrarse como venta directa.`, 'warning', 'Uso no permitido'); return; }
         if ((type==='Salida'||type==='Merma'||type==='Transferencia')&&quantity>product.quantity) {
             await appAlert(`Stock insuficiente para "${product.brand}".\nDisponible: ${product.quantity} · Solicitado: ${quantity}`,'warning','⚠️ Stock insuficiente'); return;
         }
@@ -3706,9 +3801,9 @@ async function saveMovement(event) {
         const prodInMap = productsMap.get(productId);
 
         if (type==='Entrada'||type==='Devolución') {
-            prodInMap.quantity += quantity;
+            prodInMap.quantity = normalizeQuantity(prodInMap.quantity + quantity);
         } else if (type==='Salida'||type==='Merma') {
-            prodInMap.quantity -= quantity;
+            prodInMap.quantity = normalizeQuantity(prodInMap.quantity - quantity);
         } else if (type==='Transferencia') {
             prodInMap.quantity -= quantity;
 
@@ -3728,7 +3823,7 @@ async function saveMovement(event) {
 
             if (destProd) {
                 const destInMap = productsMap.get(destProd.id);
-                destInMap.quantity += quantity;
+                destInMap.quantity = normalizeQuantity(destInMap.quantity + quantity);
                 destProductId = destProd.id;
             } else {
                 // Producto nuevo en destino — se creará después del loop
@@ -3736,6 +3831,7 @@ async function saveMovement(event) {
                 newProdsToCreate.push({
                     tempId,
                     data: {brand:product.brand, color:product.color, category:product.category,
+                           productType:product.productType||'unclassified', unit:product.unit||'und', quantityPrecision:product.quantityPrecision??0,
                            quantity, price:product.price, salePrice:product.salePrice,
                            location:newLocation, minStock:product.minStock, dateAdded:product.dateAdded}
                 });
@@ -3776,7 +3872,7 @@ async function saveMovement(event) {
 
         const movId = await addRecord('movements', {
             type,
-            items: [{ productId: mov.productId, quantity: mov.quantity, salePrice: mov.frozenSale,
+            items: [{ productId: mov.productId, quantity: mov.quantity, unit: mov.product.unit || 'und', salePrice: mov.frozenSale,
                       costPrice: mov.frozenCost, location: mov.itemLocation,
                       destProductId: realDestId, destLocation: mov.destLocation }],
             sourceLocation: sourceLocation || mov.itemLocation || '',
@@ -3860,7 +3956,7 @@ async function undoMovement(movementId) {
         for (const item of items) {
             // Restaurar stock en origen
             const orig = snapMap.get(item.productId);
-            if (orig) orig.quantity += item.quantity;
+            if (orig) orig.quantity = normalizeQuantity(orig.quantity + item.quantity);
 
             // Restar stock en destino
             let destId = item.destProductId;
@@ -3877,7 +3973,7 @@ async function undoMovement(movementId) {
             }
             if (destId) {
                 const dest = snapMap.get(destId);
-                if (dest) dest.quantity -= item.quantity;
+                if (dest) dest.quantity = normalizeQuantity(dest.quantity - item.quantity);
             }
         }
 
@@ -3904,8 +4000,8 @@ async function undoMovement(movementId) {
     for (const item of items) {
         const product=await getRecordById('products',item.productId);
         if (!product) continue;
-        if (movement.type==='Salida'||movement.type==='Merma') { product.quantity+=item.quantity; }
-        else if (movement.type==='Entrada'||movement.type==='Devolución') { product.quantity=Math.max(0,product.quantity-item.quantity); }
+        if (movement.type==='Salida'||movement.type==='Merma') { product.quantity=normalizeQuantity(product.quantity+item.quantity); }
+        else if (movement.type==='Entrada'||movement.type==='Devolución') { product.quantity=normalizeQuantity(Math.max(0,product.quantity-item.quantity)); }
         await updateRecord('products',product);
     }
     movement.undone=true; movement.undoneAt=Date.now();
@@ -4709,7 +4805,7 @@ async function exportBackupJSON() {
     const categories=await getAllRecords('categories');
     const locations=await getAllRecords('locations');
     const backup={
-        version:1, backupVersion:5,
+        version:1, backupVersion:6,
         baseCurrency:'CUP', // los montos de productos/movimientos están denominados en CUP — no mezclar con un respaldo de la versión USD
         exportedAt:new Date().toISOString(),
         exchangeRate:getExchangeRate(),
@@ -4795,7 +4891,7 @@ async function mergeBackup(backup, currentProducts, currentMovements, conflicts)
 
     // Backup de seguridad antes de fusionar (incluye todos los stores v5)
     const safetyBackup={
-        version:1, backupVersion:5,
+        version:1, backupVersion:6,
         exportedAt:new Date().toISOString(),
         exchangeRate:getExchangeRate(),
         products:currentProducts, movements:currentMovements,
