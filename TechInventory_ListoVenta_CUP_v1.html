@@ -2470,7 +2470,7 @@ function initDatabase() {
             }
             if (!db.objectStoreNames.contains('recipeCategories')) {
                 const recipeCategoryStore = db.createObjectStore('recipeCategories', { keyPath:'id', autoIncrement:true });
-                recipeCategoryStore.createIndex('name','name',{unique:true});
+                recipeCategoryStore.createIndex('name','name',{unique:false});
             }
 
             const productsStore = tx.objectStore('products');
@@ -3017,7 +3017,213 @@ function openProductModal(productId=null) {
     modal.classList.add('active');
 }
 
-async function closeProductModal(force=false) {
+async 
+/* ═══════════════════════════════════════════════════════════════
+   SPRINT 3 — FICHAS TÉCNICAS
+   Las recetas no modifican existencias. El consumo se ejecutará
+   al vender elaboraciones desde el Menú (Sprint 4).
+═══════════════════════════════════════════════════════════════ */
+let recipeProductsCache = [];
+
+function recipeUnitOptions(group, selected='') {
+    return Object.entries(UNIT_DEFINITIONS)
+        .filter(([key, def]) => def.group === group)
+        .map(([key, def]) => '<option value="'+key+'" '+(key===selected?'selected':'')+'>'+def.label+'</option>')
+        .join('');
+}
+
+function recipeIngredientProductOptions(selectedId='') {
+    return recipeProductsCache
+        .filter(p => ['ingredient','both'].includes(p.productType) && accessibleLocationNames.includes(p.location))
+        .sort((a,b) => a.brand.localeCompare(b.brand))
+        .map(p => '<option value="'+p.id+'" '+(String(p.id)===String(selectedId)?'selected':'')+'>'+escHtml(p.brand)+' — '+escHtml(p.color||'')+' · '+escHtml(p.location)+' ('+escHtml(p.unit||'und')+')</option>')
+        .join('');
+}
+
+async function loadRecipes() {
+    if (!ROLES[currentRole]?.canViewCost) {
+        await appAlert('No tienes permisos para consultar las fichas técnicas.','warning','Acceso restringido');
+        showSection('products');
+        return;
+    }
+    recipeProductsCache = await getAllRecords('products');
+    const categories = await getAllRecords('recipeCategories');
+    const filter = document.getElementById('recipeCategoryFilter');
+    const previous = filter.value;
+    filter.innerHTML = '<option value="">Todas las categorías</option>';
+    categories.sort((a,b)=>a.name.localeCompare(b.name)).forEach(cat => {
+        const option=document.createElement('option');
+        option.value=cat.name; option.textContent=cat.name; filter.appendChild(option);
+    });
+    if (categories.some(c=>c.name===previous)) filter.value=previous;
+    const datalist=document.getElementById('recipeCategoryOptions');
+    datalist.innerHTML=categories.map(c=>'<option value="'+escHtml(c.name)+'"></option>').join('');
+    await renderRecipesList();
+}
+
+function calculateRecipeCost(recipe, productMap) {
+    let total=0, pending=[];
+    (recipe.ingredients||[]).forEach(item=>{
+        const product=productMap[item.productId];
+        if(!product){ pending.push(item.productNameSnapshot||'Ingrediente eliminado'); return; }
+        const converted=convertUnitQuantity(item.quantity,item.unit,product.unit||'und');
+        if(converted===null){ pending.push(product.brand+' (unidad incompatible)'); return; }
+        if(product.costPending || !(Number(product.price)>0)){ pending.push(product.brand+' (costo pendiente)'); return; }
+        total += converted * Number(product.price);
+    });
+    const complete=pending.length===0 && (recipe.ingredients||[]).length>0;
+    return {total:complete?roundMoney(total):null, perYield:complete?roundMoney(total/Number(recipe.yieldQuantity||1)):null, pending};
+}
+
+async function renderRecipesList() {
+    const list=document.getElementById('recipesList');
+    if(!list) return;
+    const [recipes, products]=await Promise.all([getAllRecords('recipes'),getAllRecords('products')]);
+    const productMap=Object.fromEntries(products.map(p=>[p.id,p]));
+    const query=(document.getElementById('recipeSearch')?.value||'').trim().toLowerCase();
+    const category=document.getElementById('recipeCategoryFilter')?.value||'';
+    const filtered=recipes.filter(recipe=>{
+        if(category && recipe.category!==category) return false;
+        if(!query) return true;
+        return [recipe.name,recipe.category,recipe.description,...(recipe.ingredients||[]).map(i=>i.productNameSnapshot)].join(' ').toLowerCase().includes(query);
+    }).sort((a,b)=>a.name.localeCompare(b.name));
+    if(!filtered.length){
+        list.innerHTML='<div class="card" style="padding:28px;text-align:center;color:var(--text-3);grid-column:1/-1">No hay fichas técnicas que coincidan. Crea la primera elaboración para comenzar.</div>';
+        return;
+    }
+    list.innerHTML=filtered.map(recipe=>{
+        const cost=calculateRecipeCost(recipe,productMap);
+        const lines=(recipe.ingredients||[]).map(item=>{
+            const p=productMap[item.productId];
+            return '<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--border-2);font-size:12.5px"><span>'+escHtml(p?.brand||item.productNameSnapshot||'Ingrediente no disponible')+'</span><span style="white-space:nowrap;color:var(--text-2)">'+formatQuantity(item.quantity,item.unit)+' '+escHtml(quantityUnitLabel(item.unit))+'</span></div>';
+        }).join('');
+        const costLabel=cost.total===null?'Costo incompleto':cost.total.toFixed(2)+' CUP';
+        const unitLabel=cost.perYield===null?'Costo por unidad: —':'Costo por unidad: '+cost.perYield.toFixed(2)+' CUP';
+        return '<article class="card" style="padding:18px;min-width:0"><div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div style="min-width:0"><div style="font-size:11px;font-weight:800;color:var(--blue);text-transform:uppercase;letter-spacing:.5px">'+escHtml(recipe.category)+'</div><h3 style="font-size:17px;font-weight:800;margin:5px 0;color:var(--text-1)">'+escHtml(recipe.name)+'</h3><div style="font-size:12px;color:var(--text-3)">Rinde '+formatQuantity(recipe.yieldQuantity,recipe.yieldUnit)+' '+escHtml(recipe.yieldUnit||'porciones')+'</div></div><div style="display:flex;gap:5px;flex-shrink:0"><button class="btn-icon" title="Editar ficha" onclick="openRecipeModal('+recipe.id+')">✏️</button><button class="btn-icon" title="Eliminar ficha" onclick="deleteRecipe('+recipe.id+')">🗑️</button></div></div><div style="margin:14px 0;padding:12px;border-radius:10px;background:var(--bg-2)"><div style="font-size:11px;color:var(--text-3)">Costo total de elaboración</div><div style="font-size:21px;font-weight:800;color:var(--text-1)">'+costLabel+'</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">'+unitLabel+'</div>'+(cost.pending.length?'<div style="font-size:11px;color:var(--amber);margin-top:7px">Revisar: '+cost.pending.map(escHtml).join(', ')+'</div>':'')+'</div><div style="font-size:12px;font-weight:800;color:var(--text-2);margin-bottom:5px">Ingredientes ('+(recipe.ingredients||[]).length+')</div>'+lines+(recipe.description?'<p style="font-size:12px;color:var(--text-3);margin-top:12px">'+escHtml(recipe.description)+'</p>':'')+'</article>';
+    }).join('');
+}
+
+async function openRecipeModal(recipeId=null) {
+    const form=document.getElementById('recipeForm');
+    form.reset();
+    document.getElementById('recipeId').value='';
+    document.getElementById('recipeModalTitle').textContent=recipeId?'Editar ficha técnica':'Nueva ficha técnica';
+    document.getElementById('recipeIngredientsList').innerHTML='';
+    recipeProductsCache=await getAllRecords('products');
+    const recipe=recipeId?await getRecordById('recipes',Number(recipeId)):null;
+    if(recipe){
+        document.getElementById('recipeId').value=recipe.id;
+        document.getElementById('recipeName').value=recipe.name||'';
+        document.getElementById('recipeCategory').value=recipe.category||'';
+        document.getElementById('recipeYield').value=recipe.yieldQuantity||1;
+        document.getElementById('recipeYieldUnit').value=recipe.yieldUnit||'porciones';
+        document.getElementById('recipeDescription').value=recipe.description||'';
+        (recipe.ingredients||[]).forEach(item=>addRecipeIngredientRow(item));
+    } else addRecipeIngredientRow();
+    updateRecipeCostPreview();
+    document.getElementById('recipeModal').classList.add('active');
+}
+
+function closeRecipeModal() {
+    document.getElementById('recipeModal').classList.remove('active');
+}
+
+function addRecipeIngredientRow(item={}) {
+    const container=document.getElementById('recipeIngredientsList');
+    const row=document.createElement('div');
+    row.className='recipe-ingredient-row';
+    row.style.cssText='display:grid;grid-template-columns:minmax(180px,2fr) minmax(85px,1fr) minmax(100px,1fr) auto;gap:8px;align-items:end;padding:10px;border:1px solid var(--border-2);border-radius:10px';
+    row.innerHTML='<div style="min-width:0"><label class="form-label">Insumo</label><select class="form-input form-select recipe-ingredient-product" required><option value="">Seleccionar insumo…</option>'+recipeIngredientProductOptions(item.productId||'')+'</select></div><div><label class="form-label">Cantidad</label><input class="form-input recipe-ingredient-quantity" type="number" min="0.000001" step="any" required value="'+(item.quantity??1)+'"></div><div><label class="form-label">Unidad</label><select class="form-input form-select recipe-ingredient-unit" required></select></div><button type="button" class="btn-icon" title="Quitar ingrediente" aria-label="Quitar ingrediente">✕</button>';
+    const productSelect=row.querySelector('.recipe-ingredient-product');
+    const unitSelect=row.querySelector('.recipe-ingredient-unit');
+    const syncUnits=()=>{
+        const product=recipeProductsCache.find(p=>p.id===Number(productSelect.value));
+        const group=UNIT_DEFINITIONS[product?.unit||'und']?.group;
+        unitSelect.innerHTML=group?recipeUnitOptions(group,item.unit||product.unit):'<option value="">—</option>';
+        updateRecipeCostPreview();
+    };
+    productSelect.addEventListener('change',()=>{item.unit='';syncUnits();});
+    row.querySelector('.recipe-ingredient-quantity').addEventListener('input',updateRecipeCostPreview);
+    unitSelect.addEventListener('change',updateRecipeCostPreview);
+    row.querySelector('button').addEventListener('click',()=>{row.remove();updateRecipeCostPreview();});
+    container.appendChild(row);
+    syncUnits();
+    if(item.unit) unitSelect.value=item.unit;
+}
+
+function collectRecipeIngredients() {
+    return [...document.querySelectorAll('.recipe-ingredient-row')].map(row=>{
+        const productId=Number(row.querySelector('.recipe-ingredient-product').value);
+        const product=recipeProductsCache.find(p=>p.id===productId);
+        return {productId,quantity:normalizeQuantity(Number(row.querySelector('.recipe-ingredient-quantity').value)),unit:row.querySelector('.recipe-ingredient-unit').value,productUnitSnapshot:product?.unit||'und',productNameSnapshot:product?.brand||''};
+    });
+}
+
+function updateRecipeCostPreview() {
+    const yieldQty=Number(document.getElementById('recipeYield')?.value)||1;
+    const items=collectRecipeIngredients();
+    let total=0,pending=[],count=0;
+    items.forEach(item=>{
+        if(!item.productId || !(item.quantity>0) || !item.unit) return;
+        count++;
+        const product=recipeProductsCache.find(p=>p.id===item.productId);
+        const converted=product?convertUnitQuantity(item.quantity,item.unit,product.unit||'und'):null;
+        if(!product || converted===null || product.costPending || !(Number(product.price)>0)){pending.push(product?.brand||'Insumo no disponible');return;}
+        total+=converted*Number(product.price);
+    });
+    const complete=count>0 && pending.length===0 && items.every(i=>i.productId&&i.quantity>0&&i.unit);
+    document.getElementById('recipeCostTotal').textContent=complete?roundMoney(total).toFixed(2)+' CUP':'Costo incompleto';
+    document.getElementById('recipeCostPerYield').textContent=complete?'Costo por '+yieldQty+' '+document.getElementById('recipeYieldUnit').value+': '+roundMoney(total/yieldQty).toFixed(2)+' CUP por unidad':(pending.length?'Revisar costos o unidades de los insumos.':'Añade ingredientes para calcular.');
+}
+
+async function saveRecipe(event) {
+    event.preventDefault();
+    const name=document.getElementById('recipeName').value.trim();
+    const category=document.getElementById('recipeCategory').value.trim();
+    const yieldQuantity=Number(document.getElementById('recipeYield').value);
+    const yieldUnit=document.getElementById('recipeYieldUnit').value;
+    const ingredients=collectRecipeIngredients();
+    if(!name||!category||!(yieldQuantity>0)||!ingredients.length||ingredients.some(i=>!i.productId||!(i.quantity>0)||!i.unit)){
+        await appAlert('Completa nombre, categoría, rendimiento y todos los ingredientes.','warning','Ficha incompleta');return;
+    }
+    const products=await getAllRecords('products');
+    const productMap=Object.fromEntries(products.map(p=>[p.id,p]));
+    for(const item of ingredients){
+        const product=productMap[item.productId];
+        if(!product || !['ingredient','both'].includes(product.productType)){
+            await appAlert('Cada ingrediente debe ser un producto clasificado como insumo o ambos.','warning','Ingrediente no válido');return;
+        }
+        if(!accessibleLocationNames.includes(product.location)){
+            await appAlert('La ficha contiene un insumo de una ubicación a la que no tienes acceso.','warning','Ubicación no disponible');return;
+        }
+        if(convertUnitQuantity(item.quantity,item.unit,product.unit||'und')===null){
+            await appAlert('La unidad de un ingrediente no es compatible con su unidad de inventario.','warning','Conversión incompatible');return;
+        }
+    }
+    const recipeId=document.getElementById('recipeId').value;
+    const now=Date.now();
+    const existing=recipeId?await getRecordById('recipes',Number(recipeId)):null;
+    const recipe={name,category,description:document.getElementById('recipeDescription').value.trim(),yieldQuantity:normalizeQuantity(yieldQuantity),yieldUnit,ingredients,createdAt:existing?.createdAt||now,updatedAt:now,active:true};
+    if(recipeId){recipe.id=Number(recipeId);await updateRecord('recipes',recipe);}
+    else await addRecord('recipes',recipe);
+    const categories=await getAllRecords('recipeCategories');
+    if(!categories.some(c=>c.name.toLowerCase()===category.toLowerCase())) await addRecord('recipeCategories',{name});
+    closeRecipeModal();
+    showToast('La ficha técnica fue guardada.','success','Guardado');
+    await loadRecipes();
+}
+
+async function deleteRecipe(recipeId) {
+    const recipe=await getRecordById('recipes',recipeId);
+    if(!recipe)return;
+    if(!await appConfirm('¿Eliminar la ficha técnica "'+escHtml(recipe.name)+'"? Esta acción no modifica el inventario.','warning','Eliminar ficha técnica','Eliminar','Cancelar'))return;
+    await deleteRecord('recipes',recipeId);
+    showToast('Ficha técnica eliminada.','success','Eliminada');
+    await loadRecipes();
+}
+
+
+function closeProductModal(force=false) {
     if (!force) {
         const brand = document.getElementById('productBrand').value;
         const color = document.getElementById('productColor').value;
