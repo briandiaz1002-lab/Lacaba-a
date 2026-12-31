@@ -1428,8 +1428,8 @@
         <section id="products" class="hidden">
             <div class="page-header">
                 <div>
-                    <h2 class="page-title">Productos</h2>
-                    <p class="page-subtitle">Gestión de inventario</p>
+                    <h2 class="page-title" id="productsPageTitle">Inventario</h2>
+                    <p class="page-subtitle" id="productsPageSubtitle">Gestión de existencias y productos</p>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
                     <button id="btnCategoryManager" class="btn-secondary" style="font-size:12.5px" onclick="openCategoryManager()">🏷️ Categorías</button>
@@ -1437,6 +1437,11 @@
                     <button id="btnNewProduct" class="btn-primary">＋ Nuevo Producto</button>
                 </div>
             </div>
+            <div class="card" style="padding:8px;margin-bottom:16px;display:flex;gap:6px;max-width:360px" role="group" aria-label="Cambiar vista">
+                <button type="button" id="btnInventoryMode" class="btn-primary" style="flex:1" onclick="setProductViewMode('inventory')">📦 Inventario</button>
+                <button type="button" id="btnMenuMode" class="btn-secondary" style="flex:1" onclick="setProductViewMode('menu')">🍽️ Menú</button>
+            </div>
+            <div id="inventoryModePanel">
             <!-- ── Cuadro de tasa de cambio diaria — solo visible para vendedores ── -->
             <div id="vendorExchangeRateBox" class="hidden card" style="padding:14px 18px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:16px;background:#F0F9FF;border:1.5px solid #BAE6FD">
                 <div style="display:flex;align-items:center;gap:10px">
@@ -1494,7 +1499,26 @@
                 <button id="btnOpenMultiSale" onclick="openMultiSaleModal()">💰 Vender selección →</button>
             </div>
             <!-- ========== FIN: BARRA FLOTANTE VENTA MÚLTIPLE ========== -->
-
+            </div>
+            <div id="menuModePanel" class="hidden">
+                <div class="card" style="padding:16px;margin-bottom:16px">
+                    <div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(150px,1fr);gap:12px">
+                        <input id="menuSearch" class="form-input" type="search" placeholder="🔍 Buscar elaboración o ingrediente…">
+                        <select id="menuCategoryFilter" class="form-input form-select"><option value="">Todas las categorías</option></select>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+                        <label style="font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:7px"><input type="checkbox" id="selectAllMenu" onchange="toggleSelectAllMenu(this.checked)"> Seleccionar elaboraciones de esta página</label>
+                        <button type="button" class="btn-secondary" onclick="showSection('recipes')">⚙️ Gestionar fichas técnicas</button>
+                    </div>
+                </div>
+                <div id="menuRecipesGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px"></div>
+                <div class="card" style="padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px">
+                    <p class="page-info" id="menuPageInfo">Mostrando 0 elaboraciones</p><div class="pagination" id="menuPaginationControls"></div>
+                </div>
+                <div id="menuSelectionBar" style="display:none;position:sticky;bottom:14px;z-index:30;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;margin:12px auto 0;max-width:600px;background:var(--navy);color:white;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.2)">
+                    <span id="menuSelectionCount">0 elaboraciones seleccionadas</span><button type="button" onclick="openMenuMultiSaleModal()" style="background:var(--emerald);color:white;border:0;border-radius:9px;padding:10px 16px;font-weight:700;cursor:pointer">💰 Vender selección</button>
+                </div>
+            </div>
         </section>
 
         <!-- ── MOVIMIENTOS ── -->
@@ -1796,6 +1820,7 @@
                     <div style="grid-column:1/-1"><label class="form-label">Nombre de la elaboración *</label><input id="recipeName" class="form-input" required maxlength="120" placeholder="Ej.: Mojito clásico"></div>
                     <div><label class="form-label">Categoría *</label><input id="recipeCategory" class="form-input" required list="recipeCategoryOptions" maxlength="60" placeholder="Ej.: Coctelería"><datalist id="recipeCategoryOptions"></datalist></div>
                     <div><label class="form-label">Rendimiento por elaboración *</label><div style="display:grid;grid-template-columns:1fr 130px;gap:8px"><input id="recipeYield" class="form-input" type="number" min="0.000001" step="any" required value="1"><select id="recipeYieldUnit" class="form-input form-select"><option value="porciones">porciones</option><option value="und">unidades</option></select></div></div>
+                    <div><label class="form-label">Precio de venta por unidad / porción (CUP)</label><input id="recipeSalePrice" class="form-input" type="number" min="0" step="0.01" placeholder="Ej.: 250.00"></div>
                     <div style="grid-column:1/-1"><label class="form-label">Descripción / preparación (opcional)</label><textarea id="recipeDescription" class="form-input" rows="2" maxlength="1000" placeholder="Notas de preparación, presentación o servicio…"></textarea></div>
                 </div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px;gap:10px"><div><div style="font-weight:800;color:var(--text-1)">Ingredientes</div><div style="font-size:12px;color:var(--text-3)">Las cantidades se convierten a la unidad de inventario del insumo.</div></div><button type="button" class="btn-secondary" onclick="addRecipeIngredientRow()">＋ Añadir ingrediente</button></div>
@@ -1882,6 +1907,8 @@
     </div>
 </div>
 <!-- ========== FIN: MODAL VENTA MÚLTIPLE ========== -->
+
+<div id="menuSaleModal" class="modal"><div class="modal-box" style="max-width:620px;width:calc(100% - 2rem);max-height:90vh;overflow-y:auto"><div class="modal-header">🍽️ Confirmar venta del Menú</div><div class="modal-body"><div id="menuSaleItemsList" style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px"></div><div class="ms-total-box"><span style="font-size:15px;font-weight:700">Total de venta</span><strong class="mono" id="menuSaleTotal" style="font-size:22px;color:var(--emerald)">0.00 CUP</strong></div><div style="margin-top:12px"><label class="form-label">Notas (opcional)</label><input id="menuSaleNotes" class="form-input" maxlength="300" placeholder="Ej.: mesa 4, pedido para llevar…"></div><p style="font-size:11px;color:var(--text-3);margin-top:10px">Al confirmar, se descontarán los ingredientes de las fichas técnicas. La operación se registra como un único movimiento.</p></div><div class="modal-footer"><button id="menuSaleConfirmBtn" onclick="confirmMenuSale()" class="btn-primary" style="flex:1">✅ Confirmar venta</button><button onclick="closeMenuSaleModal()" class="btn-secondary">Cancelar</button></div></div></div>
 
 <!-- Venta Rápida -->
 <div id="quickSaleModal" class="modal">
@@ -2815,6 +2842,69 @@ function showSection(sectionId) {
 }
 
 // ══ PRODUCTS ══
+let productViewMode = 'inventory';
+let menuCurrentPage = 1;
+let menuFilteredRecipes = [];
+let selectedRecipeIds = new Set();
+let menuSaleRecipeCache = [];
+
+function setProductViewMode(mode) {
+    productViewMode = mode === 'menu' ? 'menu' : 'inventory';
+    document.getElementById('inventoryModePanel')?.classList.toggle('hidden', productViewMode !== 'inventory');
+    document.getElementById('menuModePanel')?.classList.toggle('hidden', productViewMode !== 'menu');
+    document.getElementById('btnInventoryMode')?.classList.toggle('btn-primary', productViewMode === 'inventory');
+    document.getElementById('btnInventoryMode')?.classList.toggle('btn-secondary', productViewMode !== 'inventory');
+    document.getElementById('btnMenuMode')?.classList.toggle('btn-primary', productViewMode === 'menu');
+    document.getElementById('btnMenuMode')?.classList.toggle('btn-secondary', productViewMode !== 'menu');
+    document.getElementById('productsPageTitle').textContent = productViewMode === 'menu' ? 'Menú' : 'Inventario';
+    document.getElementById('productsPageSubtitle').textContent = productViewMode === 'menu' ? 'Elaboraciones disponibles para la venta' : 'Gestión de existencias y productos';
+    if(productViewMode === 'menu') loadMenuView();
+}
+
+async function loadMenuView() {
+    const [recipes, products, categories] = await Promise.all([getAllRecords('recipes'),getAllRecords('products'),getAllRecords('recipeCategories')]);
+    allProductsCache = products; buildProductsIndex();
+    const filter = document.getElementById('menuCategoryFilter');
+    const previous = filter.value;
+    filter.innerHTML = '<option value="">Todas las categorías</option>';
+    categories.sort((a,b)=>a.name.localeCompare(b.name)).forEach(category=>{const option=document.createElement('option');option.value=category.name;option.textContent=category.name;filter.appendChild(option);});
+    if(categories.some(c=>c.name===previous)) filter.value=previous;
+    const query=(document.getElementById('menuSearch')?.value||'').trim().toLowerCase(), category=filter.value;
+    menuFilteredRecipes=recipes.filter(recipe=>{if(recipe.active===false||(category&&recipe.category!==category))return false;if(!query)return true;return [recipe.name,recipe.category,recipe.description,...(recipe.ingredients||[]).map(i=>i.productNameSnapshot)].join(' ').toLowerCase().includes(query);}).sort((a,b)=>a.name.localeCompare(b.name));
+    menuCurrentPage=1;renderMenuPage();
+}
+function renderMenuPage() {
+    const grid=document.getElementById('menuRecipesGrid');if(!grid)return;
+    const total=menuFilteredRecipes.length,pages=Math.max(1,Math.ceil(total/25));menuCurrentPage=Math.min(menuCurrentPage,pages);
+    const start=(menuCurrentPage-1)*25,page=menuFilteredRecipes.slice(start,start+25),productMap=Object.fromEntries(allProductsCache.map(p=>[p.id,p]));
+    if(!page.length)grid.innerHTML='<div class="card" style="padding:28px;text-align:center;color:var(--text-3);grid-column:1/-1">No hay elaboraciones para mostrar. Revisa las fichas técnicas o los filtros.</div>';
+    else grid.innerHTML=page.map(recipe=>{const cost=calculateRecipeCost(recipe,productMap),price=Number(recipe.salePrice)||0,hasPrice=price>0,selected=selectedRecipeIds.has(recipe.id),canSell=hasPrice&&(recipe.ingredients||[]).length>0;return '<article class="card" style="padding:16px;min-width:0"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><label style="display:flex;gap:8px;align-items:flex-start;min-width:0"><input type="checkbox" class="menu-recipe-checkbox" data-id="'+recipe.id+'" '+(selected?'checked':'')+' '+(!canSell?'disabled title="Define un precio de venta y revisa los ingredientes"':'')+' onchange="toggleRecipeSelection('+recipe.id+',this.checked)" style="margin-top:4px"><span style="min-width:0"><span style="display:block;font-size:11px;font-weight:800;color:var(--blue);text-transform:uppercase">'+escHtml(recipe.category)+'</span><strong style="display:block;font-size:16px;margin-top:4px">'+escHtml(recipe.name)+'</strong></span></label><button class="btn-icon" title="Editar ficha técnica" onclick="openRecipeModal('+recipe.id+')">✏️</button></div><div style="margin:14px 0;padding:12px;background:var(--bg-2);border-radius:10px"><div style="font-size:11px;color:var(--text-3)">Precio de venta</div><strong style="font-size:21px;color:var(--emerald)">'+(hasPrice?price.toFixed(2)+' CUP':'Por definir')+'</strong><div style="font-size:12px;color:var(--text-3);margin-top:5px">Costo estimado: '+(cost.total===null?'Incompleto':cost.perYield.toFixed(2)+' CUP / '+escHtml(recipe.yieldUnit||'porción'))+'</div></div><div style="font-size:12px;color:var(--text-2)">Rendimiento: '+formatQuantity(recipe.yieldQuantity,recipe.yieldUnit)+' '+escHtml(recipe.yieldUnit||'porciones')+' · '+(recipe.ingredients||[]).length+' ingredientes</div><button type="button" class="btn-primary" style="width:100%;margin-top:14px" '+(!canSell?'disabled':'')+' onclick="sellSingleRecipe('+recipe.id+')">⚡ Venta rápida</button>'+(cost.pending.length?'<p style="font-size:11px;color:var(--amber);margin-top:8px">Costos por revisar: '+cost.pending.map(escHtml).join(', ')+'</p>':'')+'</article>';}).join('');
+    document.getElementById('menuPageInfo').textContent=total?`Mostrando ${start+1}–${Math.min(start+25,total)} de ${total} elaboraciones`:'Mostrando 0 elaboraciones';
+    const controls=document.getElementById('menuPaginationControls');controls.innerHTML='';if(pages>1)for(let p=1;p<=pages;p++){const b=document.createElement('button');b.className='page-btn'+(p===menuCurrentPage?' active':'');b.textContent=p;b.onclick=()=>{menuCurrentPage=p;renderMenuPage();};controls.appendChild(b);}updateMenuSelectionBar();
+}
+function toggleRecipeSelection(id,checked){if(checked)selectedRecipeIds.add(Number(id));else selectedRecipeIds.delete(Number(id));updateMenuSelectionBar();}
+function toggleSelectAllMenu(checked){const page=menuFilteredRecipes.slice((menuCurrentPage-1)*25,menuCurrentPage*25);page.forEach(recipe=>{if(checked&&Number(recipe.salePrice)>0&&(recipe.ingredients||[]).length)selectedRecipeIds.add(recipe.id);else selectedRecipeIds.delete(recipe.id);});renderMenuPage();}
+function updateMenuSelectionBar(){const bar=document.getElementById('menuSelectionBar');if(!bar)return;bar.style.display=selectedRecipeIds.size?'flex':'none';document.getElementById('menuSelectionCount').textContent=selectedRecipeIds.size+' elaboraciones seleccionadas';}
+function sellSingleRecipe(id){selectedRecipeIds=new Set([Number(id)]);openMenuMultiSaleModal();}
+function menuSaleTotal(){let total=0;document.querySelectorAll('.menu-sale-qty').forEach(input=>{const recipe=menuSaleRecipeCache.find(r=>r.id===Number(input.dataset.recipeId));total+=Number(recipe?.salePrice||0)*Math.max(0,Number(input.value)||0);});const el=document.getElementById('menuSaleTotal');if(el)el.textContent=roundMoney(total).toFixed(2)+' CUP';}
+async function openMenuMultiSaleModal(){const recipes=await getAllRecords('recipes');menuSaleRecipeCache=recipes.filter(r=>selectedRecipeIds.has(r.id));if(!menuSaleRecipeCache.length){await appAlert('Selecciona al menos una elaboración.','warning','Sin selección');return;}const list=document.getElementById('menuSaleItemsList');list.innerHTML='';menuSaleRecipeCache.forEach(recipe=>{const row=document.createElement('div');row.className='ms-sale-item';row.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>'+escHtml(recipe.name)+'</strong><div style="font-size:12px;color:var(--text-3)">'+Number(recipe.salePrice||0).toFixed(2)+' CUP / '+escHtml(recipe.yieldUnit||'porción')+'</div></div><input class="form-input menu-sale-qty" data-recipe-id="'+recipe.id+'" type="number" min="0" step="1" value="1" style="width:100px" oninput="menuSaleTotal()"></div>';list.appendChild(row);});document.getElementById('menuSaleNotes').value='';menuSaleTotal();document.getElementById('menuSaleModal').classList.add('active');}
+function closeMenuSaleModal(){document.getElementById('menuSaleModal').classList.remove('active');}
+async function confirmMenuSale(){
+ const btn=document.getElementById('menuSaleConfirmBtn');btn.disabled=true;btn.textContent='Procesando…';let validationError='';
+ try{
+  const sales=[];for(const input of document.querySelectorAll('.menu-sale-qty')){const quantity=Number(input.value);if(quantity===0)continue;if(!Number.isFinite(quantity)||quantity<0||!Number.isInteger(quantity)){validationError='Las cantidades vendidas deben ser números enteros mayores que cero.';break;}const recipe=menuSaleRecipeCache.find(r=>r.id===Number(input.dataset.recipeId));if(!recipe||!(Number(recipe.salePrice)>0)){validationError='Cada elaboración debe tener un precio de venta definido.';break;}sales.push({recipe,quantity});}
+  if(!validationError&&!sales.length)validationError='Indica una cantidad mayor que cero para al menos una elaboración.';
+  const products=await getAllRecords('products'),productMap=new Map(products.map(p=>[p.id,p])),deductions=new Map(),details=[];let totalRevenue=0;
+  if(!validationError)for(const sale of sales){const recipe=sale.recipe,recipeRevenue=roundMoney(Number(recipe.salePrice)*sale.quantity);totalRevenue=roundMoney(totalRevenue+recipeRevenue);const lines=[];let knownCost=0;for(const ingredient of recipe.ingredients||[]){const product=productMap.get(Number(ingredient.productId));if(!product){validationError='Falta un ingrediente de la ficha «'+recipe.name+'». Corrige la ficha antes de vender.';break;}if(!accessibleLocationNames.includes(product.location)){validationError='No tienes acceso a la ubicación del insumo «'+product.brand+'».';break;}const factor=sale.quantity/Number(recipe.yieldQuantity||1),converted=convertUnitQuantity(Number(ingredient.quantity)*factor,ingredient.unit,product.unit||'und');if(converted===null||!(converted>0)){validationError='No se pudo convertir una cantidad de la ficha «'+recipe.name+'».';break;}const qty=normalizeQuantityForUnit(converted,product.unit||'und');if(!(qty>0)||(['count','portion'].includes(UNIT_DEFINITIONS[product.unit||'und']?.group)&&!Number.isInteger(converted))){validationError='La cantidad requerida de «'+product.brand+'» no puede representarse con la precisión de su unidad. Revisa la ficha.';break;}const lineCost=product.costPending?0:roundMoney(qty*Number(product.price||0));knownCost+=lineCost;lines.push({product,qty,lineCost});}if(validationError)break;details.push({recipeId:recipe.id,recipeName:recipe.name,quantity:sale.quantity,salePrice:roundMoney(recipe.salePrice),revenue:recipeRevenue,cost:roundMoney(knownCost)});const lineCount=lines.length;lines.forEach(line=>{const existing=deductions.get(line.product.id)||{product:line.product,quantity:0,revenue:0,cost:0};existing.quantity=normalizeQuantity(existing.quantity+line.qty);existing.cost=roundMoney(existing.cost+line.lineCost);const allocated=lineCount?(knownCost>0?recipeRevenue*(line.lineCost/knownCost):recipeRevenue/lineCount):0;existing.revenue=roundMoney(existing.revenue+allocated);deductions.set(line.product.id,existing);});}
+  if(!validationError)for(const item of deductions.values())if(item.quantity>item.product.quantity){validationError='Stock insuficiente de «'+item.product.brand+'». Disponible: '+formatQuantity(item.product.quantity,item.product.unit)+' '+quantityUnitLabel(item.product.unit)+', requerido: '+formatQuantity(item.quantity,item.product.unit)+'.';break;}
+  if(validationError){await appAlert(validationError,'warning','Venta no registrada');return;}
+  const tx=db.transaction(['products','movements'],'readwrite'),productStore=tx.objectStore('products'),movementStore=tx.objectStore('movements'),rows=[...deductions.values()];let loaded=0,transactionError='';
+  tx.oncomplete=()=>{stampLastModified();selectedRecipeIds.clear();closeMenuSaleModal();showToast('Venta del Menú registrada · Total: '+roundMoney(totalRevenue).toFixed(2)+' CUP','success','Venta completada');loadProducts();loadMovements();loadDashboard();btn.disabled=false;btn.textContent='✅ Confirmar venta';};
+  tx.onerror=()=>{};tx.onabort=()=>{btn.disabled=false;btn.textContent='✅ Confirmar venta';if(transactionError)appAlert(transactionError,'warning','Venta no registrada');};
+  rows.forEach(row=>{const request=productStore.get(row.product.id);request.onsuccess=()=>{const fresh=request.result;if(!fresh||fresh.quantity<row.quantity){transactionError='El stock de «'+(fresh?.brand||row.product.brand)+'» cambió y ya no es suficiente. No se realizó ningún descuento.';tx.abort();return;}fresh.quantity=normalizeQuantity(fresh.quantity-row.quantity);productStore.put(fresh);loaded++;if(loaded===rows.length){const movementItems=rows.map(row=>({productId:row.product.id,quantity:row.quantity,unit:row.product.unit||'und',salePrice:row.quantity>0?roundMoney(row.revenue/row.quantity):0,costPrice:roundMoney(row.product.price||0),location:row.product.location,menuIngredients:true}));movementStore.add({type:'Salida',items:movementItems,sourceLocation:'Menú',notes:document.getElementById('menuSaleNotes').value.trim()||'Venta desde Menú',date:Date.now(),undone:false,registeredBy:currentUser||'Admin',exchangeRateUsed:getExchangeRate(),menuSaleDetails:details,totalSale:roundMoney(totalRevenue)});}};});
+ }catch(error){console.error('Menu sale error',error);await appAlert('No se pudo completar la venta. Revisa el inventario antes de repetirla.','error','Error de venta');btn.disabled=false;btn.textContent='✅ Confirmar venta';}
+}
+
 async function loadProducts() {
     const products = await getAllRecords('products');
     allProductsCache = products;
@@ -2839,7 +2929,7 @@ async function loadProducts() {
     }
 }
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 25;
 let currentPage = 1;
 let filteredProductsCache = [];
 let selectedProductIds = new Set(); // ── venta múltiple: IDs seleccionados persistentes
@@ -3126,6 +3216,7 @@ async function openRecipeModal(recipeId=null) {
         document.getElementById('recipeCategory').value=recipe.category||'';
         document.getElementById('recipeYield').value=recipe.yieldQuantity||1;
         document.getElementById('recipeYieldUnit').value=recipe.yieldUnit||'porciones';
+        document.getElementById('recipeSalePrice').value=recipe.salePrice??'';
         document.getElementById('recipeDescription').value=recipe.description||'';
         (recipe.ingredients||[]).forEach(item=>addRecipeIngredientRow(item));
     } else addRecipeIngredientRow();
@@ -3198,6 +3289,7 @@ async function saveRecipe(event) {
     const category=document.getElementById('recipeCategory').value.trim();
     const yieldQuantity=Number(document.getElementById('recipeYield').value);
     const yieldUnit=document.getElementById('recipeYieldUnit').value;
+    const salePrice=Number(document.getElementById('recipeSalePrice').value)||0;
     const ingredients=collectRecipeIngredients();
     if(!ROLES[currentRole]?.canViewCost){await appAlert('No tienes permisos para modificar fichas técnicas.','warning','Acceso restringido');return;}
     if(!name||!category||!Number.isFinite(yieldQuantity)||!(yieldQuantity>0)||!['und','porciones'].includes(yieldUnit)&&!UNIT_DEFINITIONS[yieldUnit]||!ingredients.length||ingredients.some(i=>!i.productId||!Number.isFinite(i.quantity)||!(i.quantity>0)||!i.unit)){
@@ -3224,7 +3316,7 @@ async function saveRecipe(event) {
     const recipeId=document.getElementById('recipeId').value;
     const now=Date.now();
     const existing=recipeId?await getRecordById('recipes',Number(recipeId)):null;
-    const recipe={name,category,description:document.getElementById('recipeDescription').value.trim(),yieldQuantity:normalizeQuantity(yieldQuantity),yieldUnit,ingredients,createdAt:existing?.createdAt||now,updatedAt:now,active:true};
+    const recipe={name,category,description:document.getElementById('recipeDescription').value.trim(),yieldQuantity:normalizeQuantity(yieldQuantity),yieldUnit,salePrice:roundMoney(salePrice),ingredients,createdAt:existing?.createdAt||now,updatedAt:now,active:true};
     if(recipeId){recipe.id=Number(recipeId);await updateRecord('recipes',recipe);}
     else await addRecord('recipes',recipe);
     const categories=await getAllRecords('recipeCategories');
@@ -5514,6 +5606,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
     document.getElementById('productForm').addEventListener('submit',saveProduct);
     document.getElementById('recipeForm').addEventListener('submit',saveRecipe);
     document.getElementById('recipeSearch').addEventListener('input', debounce(renderRecipesList, 180));
+    document.getElementById('menuSearch').addEventListener('input', debounce(loadMenuView, 180));
+    document.getElementById('menuCategoryFilter').addEventListener('change', loadMenuView);
     document.getElementById('recipeCategoryFilter').addEventListener('change', renderRecipesList);
     document.getElementById('recipeYield').addEventListener('input', updateRecipeCostPreview);
     document.getElementById('recipeYieldUnit').addEventListener('change', updateRecipeCostPreview);
