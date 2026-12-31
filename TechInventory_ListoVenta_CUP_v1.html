@@ -3262,7 +3262,7 @@ async function openMultiSaleModal() {
             </div>
             <div style="display:flex;align-items:center;gap:12px">
                 <label style="font-size:12px;font-weight:600;color:var(--text-2);white-space:nowrap;text-transform:uppercase;letter-spacing:0.4px">Cantidad</label>
-                <input type="number" class="form-input ms-qty-input"
+                <input type="number" step="any" min="0" class="form-input ms-qty-input"
                     data-product-id="${p.id}" data-sale-price="${sp}" data-max="${p.quantity}"
                     min="${sinStock?0:1}" max="${p.quantity}" value="${sinStock?0:1}"
                     ${sinStock?'disabled':''}
@@ -3287,8 +3287,8 @@ async function openMultiSaleModal() {
 function updateMultiSaleTotal() {
     let total = 0;
     document.querySelectorAll('.ms-qty-input:not(:disabled)').forEach(input => {
-        const max   = parseInt(input.dataset.max) || 0;
-        const raw   = parseInt(input.value) || 0;
+        const max   = Number(input.dataset.max) || 0;
+        const raw   = Number(input.value) || 0;
         const qty   = Math.max(0, Math.min(raw, max));
         const price = parseFloat(input.dataset.salePrice) || 0;
         const sub   = roundMoney(qty * price);
@@ -3317,10 +3317,11 @@ async function confirmMultiSale() {
         for (const input of document.querySelectorAll('.ms-qty-input:not(:disabled)')) {
             const productId = parseInt(input.dataset.productId);
             const max       = parseInt(input.dataset.max) || 0;
-            const qty       = Math.max(0, Math.min(parseInt(input.value)||0, max));
+            const qty       = normalizeQuantity(Math.max(0, Math.min(Number(input.value)||0, max)));
             if (qty === 0) continue;
             const product   = productsById[productId];
             if (!product) continue;
+            if (product.productType === 'ingredient') { await appAlert(`"${escHtml(product.brand)}" es Solo insumo y no puede venderse directamente.`, 'warning', 'Uso no permitido'); return; }
             if (qty > product.quantity) {
                 await appAlert(`Stock insuficiente para "${escHtml(product.brand)}". Disponible: ${product.quantity}.`, 'warning', '⚠️ Sin stock suficiente');
                 return;
@@ -3346,7 +3347,7 @@ async function confirmMultiSale() {
         for (const item of items) {
             const p = await getRecordById('products', item.productId);
             if (!p) continue;
-            p.quantity -= item.quantity;
+            p.quantity = normalizeQuantity(p.quantity - item.quantity);
             await updateRecord('products', p);
             productsById[p.id] = p;
 
@@ -3480,7 +3481,7 @@ function addSaleItem(filterLocation='') {
             </div>
             <div>
                 <label class="form-label">Cantidad *</label>
-                <input type="number" id="itemQty_${idx}" required min="1" value="1" class="form-input" disabled>
+                <input type="number" id="itemQty_${idx}" required min="0.000001" step="any" value="1" class="form-input" disabled>
                 <p style="font-size:11.5px;color:var(--text-3);margin-top:4px">Stock: <span id="itemStock_${idx}">—</span>${showSalePrice?' · Venta: <span id="itemSalePriceLabel_'+idx+'" style="font-weight:600;color:var(--emerald)">—</span>':''}</p>
             </div>
         </div>`;
@@ -3507,7 +3508,7 @@ function filterProductDropdown(idx, forcedLocation=null) {
     const alreadySelected=getSelectedProductIds(idx);
     const filtered=allProductsCache.filter(p=>{
         const matchLoc=!filterLoc||p.location===filterLoc;
-        const matchSaleLoc=movType!=='Salida'||p.location!=='Almacén central';
+        const matchSaleLoc=movType!=='Salida'||(p.location!=='Almacén central' && p.productType!=='ingredient');
         const matchQuery=!query||p.brand.toLowerCase().includes(query)||p.color.toLowerCase().includes(query)||p.category.toLowerCase().includes(query)||p.location.toLowerCase().includes(query);
         const notDuplicate=!alreadySelected.has(p.id);
         return matchLoc&&matchSaleLoc&&matchQuery&&notDuplicate;
@@ -3787,9 +3788,9 @@ async function saveMovement(event) {
         const prodInMap = productsMap.get(productId);
 
         if (type==='Entrada'||type==='Devolución') {
-            prodInMap.quantity += quantity;
+            prodInMap.quantity = normalizeQuantity(prodInMap.quantity + quantity);
         } else if (type==='Salida'||type==='Merma') {
-            prodInMap.quantity -= quantity;
+            prodInMap.quantity = normalizeQuantity(prodInMap.quantity - quantity);
         } else if (type==='Transferencia') {
             prodInMap.quantity -= quantity;
 
@@ -3809,7 +3810,7 @@ async function saveMovement(event) {
 
             if (destProd) {
                 const destInMap = productsMap.get(destProd.id);
-                destInMap.quantity += quantity;
+                destInMap.quantity = normalizeQuantity(destInMap.quantity + quantity);
                 destProductId = destProd.id;
             } else {
                 // Producto nuevo en destino — se creará después del loop
@@ -3941,7 +3942,7 @@ async function undoMovement(movementId) {
         for (const item of items) {
             // Restaurar stock en origen
             const orig = snapMap.get(item.productId);
-            if (orig) orig.quantity += item.quantity;
+            if (orig) orig.quantity = normalizeQuantity(orig.quantity + item.quantity);
 
             // Restar stock en destino
             let destId = item.destProductId;
@@ -3958,7 +3959,7 @@ async function undoMovement(movementId) {
             }
             if (destId) {
                 const dest = snapMap.get(destId);
-                if (dest) dest.quantity -= item.quantity;
+                if (dest) dest.quantity = normalizeQuantity(dest.quantity - item.quantity);
             }
         }
 
@@ -3985,8 +3986,8 @@ async function undoMovement(movementId) {
     for (const item of items) {
         const product=await getRecordById('products',item.productId);
         if (!product) continue;
-        if (movement.type==='Salida'||movement.type==='Merma') { product.quantity+=item.quantity; }
-        else if (movement.type==='Entrada'||movement.type==='Devolución') { product.quantity=Math.max(0,product.quantity-item.quantity); }
+        if (movement.type==='Salida'||movement.type==='Merma') { product.quantity=normalizeQuantity(product.quantity+item.quantity); }
+        else if (movement.type==='Entrada'||movement.type==='Devolución') { product.quantity=normalizeQuantity(Math.max(0,product.quantity-item.quantity)); }
         await updateRecord('products',product);
     }
     movement.undone=true; movement.undoneAt=Date.now();
