@@ -2895,12 +2895,12 @@ async function confirmMenuSale(){
   const sales=[];for(const input of document.querySelectorAll('.menu-sale-qty')){const quantity=Number(input.value);if(quantity===0)continue;if(!Number.isFinite(quantity)||quantity<0||!Number.isInteger(quantity)){validationError='Las cantidades vendidas deben ser números enteros mayores que cero.';break;}const recipe=menuSaleRecipeCache.find(r=>r.id===Number(input.dataset.recipeId));if(!recipe||!(Number(recipe.salePrice)>0)){validationError='Cada elaboración debe tener un precio de venta definido.';break;}sales.push({recipe,quantity});}
   if(!validationError&&!sales.length)validationError='Indica una cantidad mayor que cero para al menos una elaboración.';
   const products=await getAllRecords('products'),productMap=new Map(products.map(p=>[p.id,p])),deductions=new Map(),details=[];let totalRevenue=0;
-  if(!validationError)for(const sale of sales){const recipe=sale.recipe,recipeRevenue=roundMoney(Number(recipe.salePrice)*sale.quantity);totalRevenue=roundMoney(totalRevenue+recipeRevenue);const lines=[];let knownCost=0,costComplete=true;for(const ingredient of recipe.ingredients||[]){const product=productMap.get(Number(ingredient.productId));if(!product){validationError='Falta un ingrediente de la ficha «'+recipe.name+'». Corrige la ficha antes de vender.';break;}if(!accessibleLocationNames.includes(product.location)){validationError='No tienes acceso a la ubicación del insumo «'+product.brand+'».';break;}const factor=sale.quantity/Number(recipe.yieldQuantity||1),converted=convertUnitQuantity(Number(ingredient.quantity)*factor,ingredient.unit,product.unit||'und');if(converted===null||!(converted>0)){validationError='No se pudo convertir una cantidad de la ficha «'+recipe.name+'».';break;}const qty=normalizeQuantityForUnit(converted,product.unit||'und');if(!(qty>0)||(['count','portion'].includes(UNIT_DEFINITIONS[product.unit||'und']?.group)&&!Number.isInteger(converted))){validationError='La cantidad requerida de «'+product.brand+'» no puede representarse con la precisión de su unidad. Revisa la ficha.';break;}const hasKnownCost=!product.costPending&&Number(product.price)>0;if(!hasKnownCost)costComplete=false;const lineCost=hasKnownCost?roundMoney(qty*Number(product.price||0)):0;knownCost+=lineCost;lines.push({product,qty,lineCost});}if(validationError)break;details.push({recipeId:recipe.id,recipeName:recipe.name,category:recipe.category,quantity:sale.quantity,salePrice:roundMoney(recipe.salePrice),revenue:recipeRevenue,cost:roundMoney(knownCost),costComplete});let allocatedRevenue=0;lines.forEach((line,index)=>{const existing=deductions.get(line.product.id)||{product:line.product,quantity:0,revenue:0,cost:0};existing.quantity=normalizeQuantity(existing.quantity+line.qty);existing.cost=roundMoney(existing.cost+line.lineCost);const rawShare=knownCost>0?recipeRevenue*(line.lineCost/knownCost):recipeRevenue/lines.length;const allocated=index===lines.length-1?roundMoney(recipeRevenue-allocatedRevenue):roundMoney(rawShare);allocatedRevenue=roundMoney(allocatedRevenue+allocated);existing.revenue=roundMoney(existing.revenue+allocated);deductions.set(line.product.id,existing);});}
+  if(!validationError)for(const sale of sales){const recipe=sale.recipe;if(!Array.isArray(recipe.ingredients)||recipe.ingredients.length===0){validationError='La ficha «'+recipe.name+'» no tiene ingredientes. Completa la ficha antes de vender.';break;}if(!Number.isFinite(Number(recipe.yieldQuantity))||Number(recipe.yieldQuantity)<=0){validationError='La ficha «'+recipe.name+'» tiene un rendimiento inválido.';break;}const recipeRevenue=roundMoney(Number(recipe.salePrice)*sale.quantity);totalRevenue=roundMoney(totalRevenue+recipeRevenue);const lines=[];let knownCost=0,costComplete=true;for(const ingredient of recipe.ingredients||[]){const product=productMap.get(Number(ingredient.productId));if(!product){validationError='Falta un ingrediente de la ficha «'+recipe.name+'». Corrige la ficha antes de vender.';break;}if(!accessibleLocationNames.includes(product.location)){validationError='No tienes acceso a la ubicación del insumo «'+product.brand+'».';break;}const factor=sale.quantity/Number(recipe.yieldQuantity||1),converted=convertUnitQuantity(Number(ingredient.quantity)*factor,ingredient.unit,product.unit||'und');if(converted===null||!(converted>0)){validationError='No se pudo convertir una cantidad de la ficha «'+recipe.name+'».';break;}const qty=normalizeQuantityForUnit(converted,product.unit||'und');if(!(qty>0)||(['count','portion'].includes(UNIT_DEFINITIONS[product.unit||'und']?.group)&&!Number.isInteger(converted))){validationError='La cantidad requerida de «'+product.brand+'» no puede representarse con la precisión de su unidad. Revisa la ficha.';break;}const hasKnownCost=!product.costPending&&Number(product.price)>0;if(!hasKnownCost)costComplete=false;const lineCost=hasKnownCost?roundMoney(qty*Number(product.price||0)):0;knownCost+=lineCost;lines.push({product,qty,lineCost});}if(validationError)break;details.push({recipeId:recipe.id,recipeName:recipe.name,category:recipe.category,quantity:sale.quantity,salePrice:roundMoney(recipe.salePrice),revenue:recipeRevenue,cost:roundMoney(knownCost),costComplete});let allocatedRevenue=0;lines.forEach((line,index)=>{const existing=deductions.get(line.product.id)||{product:line.product,quantity:0,revenue:0,cost:0};existing.quantity=normalizeQuantity(existing.quantity+line.qty);existing.cost=roundMoney(existing.cost+line.lineCost);const rawShare=knownCost>0?recipeRevenue*(line.lineCost/knownCost):recipeRevenue/lines.length;const allocated=index===lines.length-1?roundMoney(recipeRevenue-allocatedRevenue):roundMoney(rawShare);allocatedRevenue=roundMoney(allocatedRevenue+allocated);existing.revenue=roundMoney(existing.revenue+allocated);deductions.set(line.product.id,existing);});}
   if(!validationError)for(const item of deductions.values())if(item.quantity>item.product.quantity){validationError='Stock insuficiente de «'+item.product.brand+'». Disponible: '+formatQuantity(item.product.quantity,item.product.unit)+' '+quantityUnitLabel(item.product.unit)+', requerido: '+formatQuantity(item.quantity,item.product.unit)+'.';break;}
   if(validationError){await appAlert(validationError,'warning','Venta no registrada');return;}
   const tx=db.transaction(['products','movements'],'readwrite'),productStore=tx.objectStore('products'),movementStore=tx.objectStore('movements'),rows=[...deductions.values()];let loaded=0,transactionError='';
   tx.oncomplete=()=>{stampLastModified();selectedRecipeIds.clear();closeMenuSaleModal();showToast('Venta del Menú registrada · Total: '+roundMoney(totalRevenue).toFixed(2)+' CUP','success','Venta completada');loadProducts();loadMovements();loadDashboard();btn.disabled=false;btn.textContent='✅ Confirmar venta';};
-  tx.onerror=()=>{};tx.onabort=()=>{btn.disabled=false;btn.textContent='✅ Confirmar venta';if(transactionError)appAlert(transactionError,'warning','Venta no registrada');};
+  tx.onerror=()=>{if(!transactionError)transactionError='La base de datos rechazó la operación. No se registró la venta.';};tx.onabort=()=>{btn.disabled=false;btn.textContent='✅ Confirmar venta';appAlert(transactionError||'La venta fue cancelada y no se aplicaron cambios.','warning','Venta no registrada');};
   rows.forEach(row=>{const request=productStore.get(row.product.id);request.onsuccess=()=>{const fresh=request.result;if(!fresh||fresh.quantity<row.quantity){transactionError='El stock de «'+(fresh?.brand||row.product.brand)+'» cambió y ya no es suficiente. No se realizó ningún descuento.';tx.abort();return;}fresh.quantity=normalizeQuantity(fresh.quantity-row.quantity);productStore.put(fresh);loaded++;if(loaded===rows.length){const movementItems=rows.map(row=>({productId:row.product.id,quantity:row.quantity,unit:row.product.unit||'und',salePrice:row.quantity>0?roundMoney(row.revenue/row.quantity):0,costPrice:row.quantity>0?roundMoney(row.cost/row.quantity):0,location:row.product.location,menuIngredients:true}));movementStore.add({type:'Salida',items:movementItems,sourceLocation:'Menú',notes:document.getElementById('menuSaleNotes').value.trim()||'Venta desde Menú',date:Date.now(),undone:false,registeredBy:currentUser||'Admin',exchangeRateUsed:getExchangeRate(),menuSaleDetails:details,totalSale:roundMoney(totalRevenue),costDataIncomplete:details.some(d=>!d.costComplete)});}};});
  }catch(error){console.error('Menu sale error',error);await appAlert('No se pudo completar la venta. Revisa el inventario antes de repetirla.','error','Error de venta');btn.disabled=false;btn.textContent='✅ Confirmar venta';}
 }
@@ -4813,36 +4813,49 @@ async function loadSalesReport() {
         }
     }
 
-    // ── Construir filas de RESUMEN: agrupar por (fecha-día + productId/nombre) ──
-    // Clave: "YYYY-MM-DD|productName"
+    // ── Construir filas de RESUMEN: productos vendidos y elaboraciones del Menú ──
     const summaryMap = new Map();
     for (const sale of sales) {
         const histRate = sale.exchangeRateUsed || rate;
-        const items = sale.items||[{productId:sale.productId,quantity:sale.quantity,salePrice:sale.salePrice,costPrice:sale.costPrice,location:sale.location}];
-        const dateKey = new Date(sale.date).toLocaleDateString('es-ES',{year:'numeric',month:'2-digit',day:'2-digit'}); // dd/mm/yyyy
-        // Usamos timestamp normalizado a medianoche para ordenar
-        const dayTs = new Date(new Date(sale.date).getFullYear(), new Date(sale.date).getMonth(), new Date(sale.date).getDate()).getTime();
-        for (const item of items) {
-            const product         = products.find(p=>p.id===item.productId);
-            const productName     = product ? `${product.brand} - ${product.color}` : (item.archivedName||'⚠️ Eliminado');
-            const productCategory = product ? product.category : (item.archivedCategory||'—');
-            const costPrice       = roundMoney(item.costPrice||(product ? product.price : 0));
-            const salePrice       = roundMoney(item.salePrice||costPrice);
-            const mapKey = `${dayTs}|${productName}`;
-            if (!summaryMap.has(mapKey)) {
-                summaryMap.set(mapKey, { dateKey, dayTs, productName, productCategory, costPriceSum:0, salePriceSum:0, total:0, profit:0, totalUSD:0, profitUSD:0, quantity:0, rowCount:0 });
+        const date = new Date(sale.date);
+        const dateKey = date.toLocaleDateString('es-ES',{year:'numeric',month:'2-digit',day:'2-digit'});
+        const dayTs = new Date(date.getFullYear(),date.getMonth(),date.getDate()).getTime();
+        const menuDetails = Array.isArray(sale.menuSaleDetails) ? sale.menuSaleDetails : [];
+        const soldRows = menuDetails.length
+            ? menuDetails.map(d => ({
+                key: 'menu|' + String(d.recipeId ?? d.recipeName),
+                name: d.recipeName || 'Elaboración',
+                category: d.category || 'Menú',
+                quantity: Number(d.quantity) || 0,
+                salePrice: roundMoney(d.salePrice || 0),
+                total: roundMoney(d.revenue ?? (Number(d.salePrice || 0) * Number(d.quantity || 0))),
+                cost: d.costComplete ? roundMoney(Number(d.cost || 0)) : null
+            }))
+            : (sale.items || [{productId:sale.productId,quantity:sale.quantity,salePrice:sale.salePrice,costPrice:sale.costPrice,location:sale.location}]).map(item => {
+                const product = products.find(p => p.id === item.productId);
+                const name = product ? `${product.brand} - ${product.color}` : (item.archivedName || '⚠️ Eliminado');
+                const costPrice = roundMoney(item.costPrice ?? (product ? product.price : 0));
+                const salePrice = roundMoney(item.salePrice ?? costPrice);
+                return {key:'product|' + String(item.productId ?? name),name,category:product ? product.category : (item.archivedCategory || '—'),quantity:Number(item.quantity)||0,salePrice,total:roundMoney(salePrice*(Number(item.quantity)||0)),cost:roundMoney(costPrice*(Number(item.quantity)||0)),unitCost:costPrice};
+            });
+        for (const sold of soldRows) {
+            if (!(sold.quantity > 0)) continue;
+            const mapKey = `${dayTs}|${sold.key}`;
+            if (!summaryMap.has(mapKey)) summaryMap.set(mapKey,{dateKey,dayTs,productName:sold.name,productCategory:sold.category,costPriceSum:0,salePriceSum:0,total:0,profit:0,totalUSD:0,profitUSD:0,quantity:0,rowCount:0,costComplete:true});
+            const row = summaryMap.get(mapKey);
+            row.quantity += sold.quantity;
+            row.total = roundMoney(row.total + sold.total);
+            row.totalUSD = roundMoney(row.totalUSD + roundMoney(sold.total / histRate));
+            row.salePriceSum = roundMoney(row.salePriceSum + sold.salePrice);
+            row.rowCount++;
+            if (sold.cost === null) { row.costComplete = false; }
+            else {
+                const unitCost = sold.unitCost ?? (sold.quantity ? sold.cost / sold.quantity : 0);
+                row.costPriceSum = roundMoney(row.costPriceSum + unitCost);
+                const itemProfit = roundMoney(sold.total - sold.cost);
+                row.profit = roundMoney(row.profit + itemProfit);
+                row.profitUSD = roundMoney(row.profitUSD + roundMoney(itemProfit / histRate));
             }
-            const r = summaryMap.get(mapKey);
-            const itemTotal  = roundMoney(salePrice*item.quantity);
-            const itemProfit = roundMoney((salePrice-costPrice)*item.quantity);
-            r.quantity    += item.quantity;
-            r.total         = roundMoney(r.total      + itemTotal);
-            r.profit        = roundMoney(r.profit     + itemProfit);
-            r.totalUSD     = roundMoney(r.totalUSD    + roundMoney(itemTotal/histRate));
-            r.profitUSD    = roundMoney(r.profitUSD   + roundMoney(itemProfit/histRate));
-            r.costPriceSum = roundMoney(r.costPriceSum + costPrice);
-            r.salePriceSum = roundMoney(r.salePriceSum + salePrice);
-            r.rowCount++;
         }
     }
     // Ordenar: por fecha asc, luego por producto asc
@@ -4896,47 +4909,38 @@ function renderSalesPage() {
 }
 
 function renderSummaryPage() {
-    const total      = reportSummaryCache.length;
+    const total = reportSummaryCache.length;
     const totalPages = Math.max(1, Math.ceil(total / REPORT_PAGE_SIZE));
     reportCurrentPage = Math.min(reportCurrentPage, totalPages);
-    const start = (reportCurrentPage-1)*REPORT_PAGE_SIZE;
-    const end   = Math.min(start+REPORT_PAGE_SIZE, total);
-    const page  = reportSummaryCache.slice(start, end);
-
+    const start = (reportCurrentPage - 1) * REPORT_PAGE_SIZE;
+    const end = Math.min(start + REPORT_PAGE_SIZE, total);
+    const page = reportSummaryCache.slice(start, end);
     const tbody = document.getElementById('summaryTableBody');
+    if (!tbody) return;
     tbody.innerHTML = '';
-
-    // Agrupar filas de la página para aplicar rowspan en Fecha
     let lastDate = null;
     for (const row of page) {
-        const profitColor = row.profit < 0 ? 'var(--rose)' : '#065F46';
-        const isNewDate   = row.dateKey !== lastDate;
+        const pending = row.costComplete === false;
+        const profitColor = pending ? 'var(--text-3)' : Number(row.profit) < 0 ? 'var(--rose)' : '#065F46';
+        const dateChanged = row.dateKey !== lastDate;
         lastDate = row.dateKey;
-        tbody.innerHTML += `
-            <tr style="${isNewDate && lastDate !== row.dateKey ? 'border-top:2px solid var(--border)' : ''}">
-                <td class="mono" style="font-weight:700;white-space:nowrap;color:var(--navy)">${row.dateKey}</td>
-                <td style="font-weight:600">${row.productName}</td>
-                <td><span class="badge badge-info">${row.productCategory}</span></td>
-                <td style="font-weight:800;font-size:15px;color:var(--navy)">${row.quantity}</td>
-                <td class="mono" style="color:var(--text-2)">$${row.costPriceAvg.toFixed(2)}</td>
-                <td class="mono" style="font-weight:700">$${row.salePriceAvg.toFixed(2)}</td>
-                <td class="mono" style="font-weight:700;color:#064E3B">$${row.total.toFixed(2)}</td>
-                <td class="mono" style="font-weight:700;color:${profitColor}">$${row.profit.toFixed(2)}</td>
-                <td class="mono" style="font-size:11.5px;color:var(--text-3)">${row.totalUSD.toFixed(2)} USD</td>
-            </tr>`;
+        tbody.innerHTML += `<tr style="${dateChanged ? 'border-top:2px solid var(--border)' : ''}">
+            <td class="mono" style="font-weight:700;white-space:nowrap;color:var(--navy)">${escHtml(row.dateKey || '')}</td>
+            <td style="font-weight:600">${escHtml(row.productName || '')}</td>
+            <td><span class="badge badge-info">${escHtml(row.productCategory || '—')}</span></td>
+            <td style="font-weight:800;font-size:15px;color:var(--navy)">${escHtml(String(row.quantity ?? 0))}</td>
+            <td class="mono" style="color:var(--text-2)">${pending ? 'Pendiente' : '$' + Number(row.costPriceSum / Math.max(1,row.rowCount)).toFixed(2)}</td>
+            <td class="mono" style="font-weight:700">$${Number(row.salePriceSum / Math.max(1,row.rowCount)).toFixed(2)}</td>
+            <td class="mono" style="font-weight:700;color:#064E3B">$${Number(row.total || 0).toFixed(2)}</td>
+            <td class="mono" style="font-weight:700;color:${profitColor}">${pending ? 'Pendiente' : '$' + Number(row.profit || 0).toFixed(2)}</td>
+            <td class="mono" style="font-size:11.5px;color:var(--text-3)">${Number(row.totalUSD || 0).toFixed(2)} USD</td>
+        </tr>`;
     }
-
     const infoEl = document.getElementById('reportPageInfo');
-    if (infoEl) infoEl.textContent = total===0 ? '' : `Mostrando ${start+1}–${end} de ${total} producto${total!==1?'s':''}`;
-
-    renderGenericPagination('reportPaginationControls', reportCurrentPage, totalPages, (p)=>{
-        reportCurrentPage = p;
-        renderSummaryPage();
-        document.getElementById('reports').scrollTo({top:0, behavior:'smooth'});
-    });
-
+    if (infoEl) infoEl.textContent = total === 0 ? '' : `Mostrando ${start + 1}–${end} de ${total} producto${total !== 1 ? 's' : ''}`;
+    renderGenericPagination('reportPaginationControls', reportCurrentPage, totalPages, p => { reportCurrentPage = p; renderSummaryPage(); const reports = document.getElementById('reports'); if (reports) reports.scrollTo({top:0,behavior:'smooth'}); });
     const paginationBar = document.getElementById('reportPaginationBar');
-    if (paginationBar) paginationBar.style.display = totalPages<=1 ? 'none' : 'flex';
+    if (paginationBar) paginationBar.style.display = totalPages <= 1 ? 'none' : 'flex';
 }
 
 function loadDailySalesReport() { return loadSalesReport(); }
