@@ -3117,7 +3117,6 @@ function openProductModal(productId=null) {
     modal.classList.add('active');
 }
 
-async 
 /* ═══════════════════════════════════════════════════════════════
    SPRINT 3 — FICHAS TÉCNICAS
    Las recetas no modifican existencias. El consumo se ejecutará
@@ -4174,7 +4173,7 @@ function renderMovementsPage() {
                 const histRate  = movement.exchangeRateUsed || getExchangeRate();
                 const iSaleUSD  = roundMoney(iSale / histRate);
                 if (ROLES[currentRole].canViewCost) {
-                    saleCells=`<td class="mono" style="font-weight:600;color:#064E3B">${iSale.toFixed(2)}<br><span style="font-size:11px;color:var(--text-3);font-weight:400">≈ ${iSaleUSD.toFixed(2)} USD</span></td><td class="mono" style="font-weight:600;color:${iProfit===null?'var(--text-3)':iProfit<0?'var(--rose)':'#065F46'}">${iProfit===null?'Costo pendiente':'
+                    saleCells=`<td class="mono" style="font-weight:600;color:#064E3B">$${iSale.toFixed(2)}<br><span style="font-size:11px;color:var(--text-3);font-weight:400">≈ ${iSaleUSD.toFixed(2)} USD</span></td><td class="mono" style="font-weight:600;color:${iProfit===null?'var(--text-3)':iProfit<0?'var(--rose)':'#065F46'}">${iProfit===null?'Costo pendiente':'$'+iProfit.toFixed(2)}</td>`;
                 } else {
                     saleCells=`<td class="mono" style="font-weight:600;color:#064E3B">$${iSale.toFixed(2)}<br><span style="font-size:11px;color:var(--text-3);font-weight:400">≈ ${iSaleUSD.toFixed(2)} USD</span></td><td style="color:var(--text-3)">—</td>`;
                 }
@@ -4874,45 +4873,26 @@ async function loadSalesReport() {
 }
 
 function renderSalesPage() {
-    const total      = reportRowsCache.length;
+    const total = reportRowsCache.length;
     const totalPages = Math.max(1, Math.ceil(total / REPORT_PAGE_SIZE));
     reportCurrentPage = Math.min(reportCurrentPage, totalPages);
-    const start = (reportCurrentPage-1)*REPORT_PAGE_SIZE;
-    const end   = Math.min(start+REPORT_PAGE_SIZE, total);
-    const page  = reportRowsCache.slice(start, end);
-
+    const start = (reportCurrentPage - 1) * REPORT_PAGE_SIZE;
+    const end = Math.min(start + REPORT_PAGE_SIZE, total);
     const tbody = document.getElementById('dailySalesTableBody');
+    if (!tbody) return;
     tbody.innerHTML = '';
-
-    for (const row of page) {
-        const profitColor = row.saleProfit===null ? 'var(--text-3)' : row.saleProfit<0 ? 'var(--rose)' : '#065F46';
-        tbody.innerHTML += `
-            <tr>
-                <td class="mono" style="font-size:13px">${row.timeStr}</td>
-                <td style="font-weight:600">${row.productName}</td>
-                <td><span class="badge badge-info">${row.productCategory}</span></td>
-                <td style="font-weight:700">${row.quantity}</td>
-                <td class="mono">${row.costPrice===null?'Pendiente':'
-                <td class="mono" style="font-weight:700">$${row.salePrice.toFixed(2)}</td>
-                <td class="mono">${row.costPrice===null?'—':'
-                <td class="mono" style="font-weight:700;color:#064E3B">$${row.saleTotal.toFixed(2)}</td>
-                <td class="mono" style="font-weight:700;color:${profitColor}">${row.saleProfit===null?'Pendiente':'
-                <td class="mono" style="font-size:11.5px;color:var(--text-3)">${row.histRate.toFixed(2)} · ${row.saleTotalUSD.toFixed(2)} USD</td>
-                <td style="color:var(--text-2)">${row.productLocation}</td>
-            </tr>`;
+    for (const row of reportRowsCache.slice(start, end)) {
+        const pending = row.saleProfit === null || row.costPrice === null;
+        const profitColor = pending ? 'var(--text-3)' : Number(row.saleProfit) < 0 ? 'var(--rose)' : '#065F46';
+        const cost = row.costPrice === null ? 'Pendiente' : '$' + Number(row.costPrice || 0).toFixed(2);
+        const profit = pending ? 'Pendiente' : '$' + Number(row.saleProfit || 0).toFixed(2);
+        tbody.innerHTML += `<tr><td class="mono">${escHtml(row.timeStr || '')}</td><td>${escHtml(row.productName || '')}</td><td><span class="badge badge-info">${escHtml(row.productCategory || '—')}</span></td><td>${escHtml(String(row.quantity ?? 0))}</td><td class="mono">${cost}</td><td class="mono">$${Number(row.salePrice || 0).toFixed(2)}</td><td class="mono">${row.costPrice === null ? '—' : '$' + Number(row.costPrice || 0).toFixed(2)}</td><td class="mono">$${Number(row.saleTotal || 0).toFixed(2)}</td><td class="mono" style="color:${profitColor}">${profit}</td><td class="mono">${Number(row.histRate || 0).toFixed(2)} · ${Number(row.saleTotalUSD || 0).toFixed(2)} USD</td><td>${escHtml(row.productLocation || '—')}</td></tr>`;
     }
-
     const infoEl = document.getElementById('reportPageInfo');
-    if (infoEl) infoEl.textContent = total===0 ? '' : `Mostrando ${start+1}–${end} de ${total} línea${total!==1?'s':''}`;
-
-    renderGenericPagination('reportPaginationControls', reportCurrentPage, totalPages, (p)=>{
-        reportCurrentPage = p;
-        renderSalesPage();
-        document.getElementById('reports').scrollTo({top:0, behavior:'smooth'});
-    });
-
+    if (infoEl) infoEl.textContent = total === 0 ? '' : `Mostrando ${start + 1}–${end} de ${total} línea${total !== 1 ? 's' : ''}`;
+    renderGenericPagination('reportPaginationControls', reportCurrentPage, totalPages, p => { reportCurrentPage = p; renderSalesPage(); const reports = document.getElementById('reports'); if (reports) reports.scrollTo({top:0,behavior:'smooth'}); });
     const paginationBar = document.getElementById('reportPaginationBar');
-    if (paginationBar) paginationBar.style.display = totalPages<=1 ? 'none' : 'flex';
+    if (paginationBar) paginationBar.style.display = totalPages <= 1 ? 'none' : 'flex';
 }
 
 function renderSummaryPage() {
